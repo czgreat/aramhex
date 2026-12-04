@@ -10,11 +10,14 @@
 from __future__ import annotations
 
 import logging
+import math
+import time
 
 import cv2
 import numpy as np
 from rapidfuzz import fuzz
 
+from .. import cloud
 from .matcher import normalize
 from .portraits import IconBank
 
@@ -46,6 +49,9 @@ CARD_TITLE_TEXT = "选择你的英雄"
 CARD_TITLE_BOX_WIDE = _r(520, 150, 1400, 225)
 CARD_NAME_BAND = _r(430, 600, 1490, 690)
 CARD_TOP, CARD_BOTTOM, CARD_HALF_W = 270 / REF_H, 718 / REF_H, 138 / REF_W
+# 称号条按段认字有一段没认出时整条文字检测：1.3.1 起最多隔这么久一次（检测本身也不再把矮条放大七八倍，约 0.1–0.3 秒）。
+# 有的英雄卡一直认不出（资料里没有这个称号）时，以前每一轮都整条检测一次，约 1 秒
+CARD_DETECT_GAP_S = 1.0
 # 我方每行的英雄名文字区域：自己那一行是金色字
 NAME_BOXES = [_r(188, 176 + 120 * i, 330, 206 + 120 * i) for i in range(5)]
 
@@ -65,10 +71,17 @@ class Memo:
     ROWS = 24    # 缩略图行高；宽按原比例，最多 8 倍
     TOL = 12.0   # 逐像素差 99 分位在这以内算没变（换一个字也有 90 以上，截图噪声约 1）
     LIMIT = 200  # 一种尺寸约 20 个位置；超过就是窗口大小换过很多次
+    # 1.3.1：没认出的结果也复用，但条件严得多：连着三次截图逐像素差都在 STILL_TOL 以内（真的静止，
+    # 不是在淡入），最多复用 STILL_HOLD_S 秒就重认一次。客户端停在大厅、排队时，以前每秒认字两次多
+    # （约占一个核的 5–7%）。云控 features.lobby_cache=false 退回 1.3.0
+    STILL_TOL = 2.0
+    STILL_HOLD_S = 2.0
 
-    def __init__(self):
+    def __init__(self, clock=time.monotonic):
         self._d: dict = {}
         self.seen = {}  # 诊断日志用：同样的情况只记一次
+        self._clock = clock
+        self.still_hits = 0  # 诊断：没认出的结果复用了几次
 
     def _sig(self, crop):
         h, w = crop.shape[:2]
@@ -81,13 +94,21 @@ class Memo:
         sig = self._sig(crop)
         key = (key, crop.shape)
         hit = self._d.get(key)
-        same = hit is not None and float(np.percentile(np.abs(hit[0] - sig), 99)) < self.TOL
+        diff = float(np.percentile(np.abs(hit[0] - sig), 99)) if hit is not None else math.inf
+        same = diff < self.TOL
         if same and hit[2] and (keep is None or keep(hit[1])):
+            return hit[1]
+        now = self._clock()
+        still = diff < self.STILL_TOL
+        if (still and hit[3] and 0 <= now - hit[4] < self.STILL_HOLD_S and cloud.feature("lobby_cache")):
+            self.still_hits += 1
+            self._d[key] = (sig, hit[1], same, True, hit[4])
             return hit[1]
         val = fn(crop)
         if len(self._d) >= self.LIMIT and key not in self._d:
             self._d.clear()  # 选人中途反复拖窗口大小：每个尺寸一套缓存，到上限就从头存
-        self._d[key] = (sig, val, same)  # 和上次画面一样才算静止，下次可以直接复用
+        # 和上次画面一样才算静止，下次可以直接复用；still：和上次几乎一模一样，没认出的结果也能短时间复用
+        self._d[key] = (sig, val, same, still, now)
         return val
 
 
@@ -152,9 +173,10 @@ def text_spans(band) -> list[tuple[int, int]]:
 
 
 def read_cards(img, recognize, detect, name_to_hero, origin: tuple[int, int] = (0, 0),
-               memo=None, title_text: str = CARD_TITLE_TEXT) -> list[dict]:
+               memo=None, title_text: str = CARD_TITLE_TEXT, detect_gap: float = 0.0) -> list[dict]:
     """开局英雄卡（二选一/三选一）。不在这个阶段时返回 []。
-    detect(图) → 文字行列表（带 box）；name_to_hero(文字) → 英雄 id 或 None。"""
+    detect(图) → 文字行列表（带 box）；name_to_hero(文字) → 英雄 id 或 None。
+    detect_gap：两次整条文字检测至少隔几秒（0 = 不限）。"""
     memo = memo or _plain
     box = CARD_TITLE_BOX if title_text == CARD_TITLE_TEXT else CARD_TITLE_BOX_WIDE
     title = memo("card_title", _crop(img, box), recognize, _has_text(title_text))
@@ -177,7 +199,14 @@ def read_cards(img, recognize, detect, name_to_hero, origin: tuple[int, int] = (
             t, c = recognize(band[:, x0:x1])
             out.append((t, c, x0, x1))
         hits = sum(1 for t, *_ in out if name_to_hero(t))
-        if not out or hits < len(out):
+        now = time.monotonic()
+        sig = cv2.resize(band, (64, 8), interpolation=cv2.INTER_AREA).astype(np.float32) if band.size else None
+        last_at, last_sig = seen.get("detect", (float("-inf"), None))
+        # 画面和上次整条检测时一样、又没隔够 detect_gap：检测结果也会一样，不再做；卡片还在淡入（画面在变）照常检测
+        still = (sig is not None and last_sig is not None and last_sig.shape == sig.shape
+                 and float(np.abs(last_sig - sig).mean()) < 4.0)
+        if (not out or hits < len(out)) and not (still and now - last_at < detect_gap):
+            seen["detect"] = (now, sig)
             full = [(ln.text, ln.score, ln.box[0], ln.box[2]) for ln in detect(band)]
             if sum(1 for t, *_ in full if name_to_hero(t)) >= hits:
                 out = full

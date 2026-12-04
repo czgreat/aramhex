@@ -6,13 +6,14 @@
     files/<相对路径>.gz   patchable 里的文件（AramHex.exe、_internal/base_library.zip、_internal/lolhex/**）的 gzip 压缩版。
                           jsDelivr 不给下 .exe（403），压缩后就可以；SHA-256 校验的是解压后的原文件。
     files/<相对路径>      原文件，给 1.0.3（只认原文件）从 GitHub 下载用
-下载顺序：云控配置的备用地址 → 官网 → GitHub。1.1.7 起不再用 jsDelivr。只有官方安装包会自动更新，见 official.py。
+下载顺序（1.3.1）：官网 → 云控配置的备用地址 → GitHub。官网能连上、测速不低于最快线路的一半就用官网
+（官网流量免费，备用线路要花钱）。1.1.7 起不再用 jsDelivr。只有官方安装包会自动更新，见 official.py。
 
 程序这边：
 1. 读清单，确认版本号就是要更新到的版本（jsDelivr 有缓存，旧清单就换下一个地址）；
 2. 和本机文件逐个比 SHA-256。变了的文件都在 patchable 里就能增量更新；
    第三方库也变了（例如升级 Qt）就不行，退回下载完整安装包；
-3. 下载变了的文件到程序目录下的 _update_new，逐个校验；
+3. 下载变了的文件到每次更新独用的暂存目录，逐个校验；
 4. 助手退出后，由一个 PowerShell 小脚本替换文件：先把旧文件挪到 _update_old，任何一步失败就全部挪回去，
    最后重新打开助手。安装版和便携版都能用（程序目录都在用户目录下，不需要管理员权限）。
 """
@@ -29,6 +30,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -46,21 +49,58 @@ def tag_for(version: str) -> str:
     return f"updates-v{version}"
 
 
-def sources_for(version: str) -> list[str]:
-    from . import cloud
-    tag = tag_for(version)
+def official_sources(version: str) -> list[str]:
+    """官网的增量更新目录。云控换了官网地址时新的在前，内置的在最后。"""
+    return [u.rstrip("/") for u in official.urls("update", cloud.sites(), version)]
+
+
+def mirror_sources(version: str) -> list[str]:
+    """云控 mirrors.update 里的备用线路（和官网重复的去掉）。"""
+    site = official_sources(version)
     extra = [u.replace("{version}", version).rstrip("/") for u in cloud.mirrors("update")]
-    site = official.urls("update", cloud.sites(), version)  # 云控换了官网地址时新的在前，内置的在最后
-    return (extra + site + [f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}"]
+    return [u for u in dict.fromkeys(extra) if u not in site]
+
+
+def preferred_sources(version: str) -> list[str]:
+    """云控指定先走的那组线路（update.prefer）。official_first 关掉时没有指定，只按速度排（1.3.0）。"""
+    if not cloud.feature("official_first"):
+        return []
+    if cloud.update_prefer() == "mirrors":
+        return mirror_sources(version) or official_sources(version)
+    return official_sources(version)
+
+
+def sources_for(version: str) -> list[str]:
+    tag = tag_for(version)
+    extra = mirror_sources(version)
+    site = official_sources(version)
+    # 云控 features.official_first=false 退回 1.3.0：备用线路排在官网前面，测速只按速度排；
+    # 开着时 update.prefer 指定的那组排第一（默认官网，可以改成 mirrors，比如 123 直链）
+    mine = preferred_sources(version)
+    first = (extra + site) if not mine or mine == extra else (site + extra)
+    return (first + [f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}"]
             # 分支地址兜底（1.0.3 发布时还没有 tag）；清单版本对不上会被跳过
             + [f"https://raw.githubusercontent.com/{GITHUB_REPO}/{BRANCH}"])
 
 
 SOURCES = sources_for("0")  # 只用作默认值的形状；实际按要更新到的版本取 sources_for(version)
 # 会随我们发版变化的文件；其余都是第三方库（Qt、OpenCV、识别模型……），变了就要完整安装包
+EXE = "AramHex.exe"
 PATCHABLE_PREFIXES = ("AramHex.exe", "_internal/base_library.zip", "_internal/lolhex/")
 LOCAL_MARKERS = {"debug.txt", "portable.txt"}  # 程序旁的本机开关，各台电脑不一样，不算程序文件
-STAGING, BACKUP = "_update_new", "_update_old"
+STAGING, BACKUP = "_update_new", "_update_old"  # STAGING 是旧更新器的目录
+STAGE_ROOT = "_update_stage"
+SETUP_BACKUP = "_setup_old"
+SETUP_RETIRED = ("_setup_old.retired", "_setup_old.retired2", "_setup_old/retired")
+# 安装、卸载、增量换文件共用的事务锁：程序目录里的这个文件，谁独占打开谁持有（LolHex.iss 的 TransactionLock）。
+# 以前是全机共用的 Global\ 互斥体，别的本机用户能抢先占住、让这里的安装和更新超时；改成目录里的文件后，
+# 只有能写这个目录的人才能占，不同目录（别的用户、便携版）互不等待，同一目录换什么写法都是同一把锁，
+# 进程被强行结束时系统自动关掉句柄、锁随之释放
+TRANSACTION_LOCK = ".aramhex-install.lock"
+MAX_PATH_LEN = 259  # Windows PowerShell 5.1 挪文件不支持更长的路径（MAX_PATH 260 含结尾的 0）
+APPLY_MUTEX = "AramHexApplyUpdate"  # 和 packaging/LolHex.iss 里的 ApplyMutex 一致
+# 1.3.1：命名互斥体默认只在本会话可见；再占一个 Global\ 的，另一个会话（远程桌面、切换用户）里的安装器也会等
+APPLY_MUTEX_GLOBAL = "Global\\" + APPLY_MUTEX
 ROLLBACK_INCOMPLETE = "update-rollback-incomplete.txt"  # 有这个文件就说明旧文件没全部还原，_update_old 不能删
 UPDATE_INTERRUPTED = "Incremental update did not finish."
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{1107079E-6C48-46FD-938D-04B1C3EA9A72}_is1"
@@ -78,6 +118,25 @@ class IncompleteRollback(NeedFullInstall):
     """保留未完成回滚的备份，交由完整安装恢复。"""
 
 
+class PathTooLong(Exception):
+    """安装目录太深：暂存、备份目录里的路径会超过 Windows 的长度上限，换文件做不了，完整安装也一样。"""
+
+
+@dataclass(frozen=True)
+class PreparedPatch:
+    root: Path
+    version: str
+    changed: list[str]
+    stale: list[str]
+    staging: Path
+    before: dict[str, str | None]
+    expected: dict[str, str]
+
+
+def discard_prepared(prepared: PreparedPatch) -> None:
+    shutil.rmtree(prepared.staging, ignore_errors=True)
+
+
 # _internal 下的 VC++ 运行库是打包时从打包机的系统目录收进来的（1.0.0 的 msvcp140.dll 是 14.51），
 # GitHub 的 Windows 构建机更新系统就会变；每个不到 1MB，也放进增量更新
 VC_RUNTIME = {f"_internal/{n}" for n in ("msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
@@ -90,11 +149,16 @@ CV2_PIN = "_internal/cv2/config-3.13.py"
 _CODE = (".dll", ".pyd", ".exe", ".py", ".pyc", ".zip", ".pth")
 
 
+# 程序目录顶层的协议和第三方声明（安装版、便携版都带）。1.3.1 改了 NOTICE.md：不列进来，
+# 1.3.0 按清单比较时会因为它要求完整安装包，发版生成清单时也会被 blockers 拦下
+TEXT_FILES = {"NOTICE.md", "LICENSE"}
+
+
 def is_patchable(rel: str) -> bool:
     # 第三方库的 *.dist-info/ 是安装记录（RECORD 等），每次重新 pip install 内容都会变，但不影响运行；
     # 一共只有约 0.3MB，也放进增量更新，免得因为它们就要重下完整安装包
     return (rel == PATCHABLE_PREFIXES[0] or rel == PATCHABLE_PREFIXES[1] or rel.startswith(PATCHABLE_PREFIXES[2])
-            or ".dist-info/" in rel or rel.lower() in VC_RUNTIME or rel == CV2_PIN)
+            or ".dist-info/" in rel or rel.lower() in VC_RUNTIME or rel == CV2_PIN or rel in TEXT_FILES)
 
 
 def sha256_file(path: Path) -> str:
@@ -121,7 +185,8 @@ def _relative_path(rel: str) -> str:
     if (not isinstance(rel, str) or not rel or unquote(rel) != rel
             or any(c in rel for c in '\\:?#<>"|*') or any(ord(c) < 32 for c in rel)
             or any(part in ("", ".", "..") or part.endswith((" ", ".")) for part in rel.split("/"))
-            or rel.split("/", 1)[0].lower() in (STAGING, BACKUP)):
+            or rel.split("/", 1)[0].lower() in (STAGING, BACKUP, STAGE_ROOT, SETUP_BACKUP, "_setup_new", *SETUP_RETIRED[:2],
+                                                TRANSACTION_LOCK)):
         raise NeedFullInstall(f"更新清单里有不合法的路径：{rel!r}")
     return rel
 
@@ -167,7 +232,7 @@ def fetch_manifest(version: str, sources=SOURCES, timeout: float = 15) -> tuple[
     raise NeedFullInstall("拿不到更新清单：" + "；".join(errors))
 
 
-def plan(manifest: dict, root: Path) -> tuple[list[str], list[str]]:
+def plan(manifest: dict, root: Path, *, before: dict | None = None) -> tuple[list[str], list[str]]:
     """和本机文件比较，返回 (要下载的文件, 要删掉的文件)。有第三方库变了就抛 NeedFullInstall。"""
     root = Path(root)
     check_manifest(manifest, manifest.get("version"))
@@ -175,28 +240,37 @@ def plan(manifest: dict, root: Path) -> tuple[list[str], list[str]]:
     changed = []
     for rel, f in files.items():
         p = _contained_path(root, rel)
-        if p.is_file() and p.stat().st_size == f["size"] and sha256_file(p) == f["sha256"]:
+        present = p.is_file()
+        same_size = present and p.stat().st_size == f["size"]
+        digest = sha256_file(p) if present and (same_size or before is not None) else None
+        if before is not None:
+            before[rel] = digest
+        if same_size and digest == f["sha256"]:
             continue
         if rel not in patchable:
             raise NeedFullInstall(f"{rel} 也变了，要用完整安装包")
         changed.append(rel)
-    stale = [p.relative_to(root).as_posix() for p in (root / "_internal" / "lolhex").rglob("*")
-             if p.is_file() and p.relative_to(root).as_posix() not in files] if (root / "_internal" / "lolhex").is_dir() else []
+    known = {os.path.normcase(rel) for rel in files}
+    stale = [rel for p in (root / "_internal" / "lolhex").rglob("*")
+             if p.is_file() and os.path.normcase(rel := p.relative_to(root).as_posix()) not in known]
+    if before is not None:
+        before.update((rel, sha256_file(_contained_path(root, rel))) for rel in stale)
     return changed, stale
 
 
 def download(manifest: dict, changed: list[str], root: Path, sources=SOURCES, progress=None,
-             timeout: float = 30) -> Path:
-    """下载变了的文件到 <root>/_update_new，逐个校验 SHA-256。返回暂存目录。"""
-    from .data import http
+             timeout: float = 30, *, staging: Path | None = None) -> Path:
+    """下载变了的文件，逐个校验 SHA-256。prepare 提供本次独用的空目录。"""
     check_manifest(manifest, manifest.get("version"))
-    staging = _contained_path(Path(root), STAGING)
+    legacy = staging is None
+    staging = _contained_path(Path(root), STAGING) if legacy else staging
     for rel in changed:
         _relative_path(rel)
         if rel not in manifest["files"] or rel not in manifest["patchable"]:
             raise NeedFullInstall("更新文件不在可更新清单中")
         _contained_path(staging, rel)
-    shutil.rmtree(staging, ignore_errors=True)
+    if legacy:
+        shutil.rmtree(staging, ignore_errors=True)
     gz = manifest.get("encoding") == "gzip"
     packed = manifest.get("packed") or {}
     # 进度按实际要下载的字节算：有压缩版就按压缩后的大小（清单里有记录时）
@@ -207,13 +281,16 @@ def download(manifest: dict, changed: list[str], root: Path, sources=SOURCES, pr
     def report(n_in_file):
         if progress:
             progress(min(finished + n_in_file, total), total)
+    order = list(sources)  # 线路失败后往后排，后面的文件先试别的线路
     try:
         for rel in changed:
             want = manifest["files"][rel]
-            body, errors = None, []
+            out = _contained_path(staging, rel)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            done, errors = False, []
             # 优先下压缩版（.gz）：jsDelivr 不给下 .exe，压缩后也更小；没有压缩版的旧清单下原文件
             suffixes = [".gz", ""] if gz else [""]
-            for base in sources:
+            for base in list(order):
                 for suffix in suffixes:
                     got = [0]
 
@@ -221,23 +298,22 @@ def download(manifest: dict, changed: list[str], root: Path, sources=SOURCES, pr
                         got[0] += n
                         report(got[0])
                     try:
-                        raw = http.fetch(f"{base}/files/{rel}{suffix}", timeout=timeout, on_bytes=on_bytes,
-                                         request=cloud.get_update)
-                        data = gzip.decompress(raw) if suffix else raw
-                        if len(data) != want["size"] or hashlib.sha256(data).hexdigest() != want["sha256"]:
-                            raise ValueError("校验不对")
-                        body = data
-                        finished += share[rel]
+                        _fetch_to(f"{base}/files/{rel}{suffix}", out, want, gzipped=bool(suffix),
+                                  max_raw=_raw_limit(want["size"], packed.get(rel) if suffix else None),
+                                  timeout=timeout, on_bytes=on_bytes)
+                        done = True
                         break
-                    except (requests.RequestException, ValueError, OSError, EOFError) as e:
+                    except (requests.RequestException, ValueError, OSError, EOFError, zlib.error) as e:
                         errors.append(f"{base.split('/')[2]}{suffix}：{e}")
-                if body is not None:
+                        if not _answered(e):
+                            break  # 连不上、超时：这条线路的原文件也不用试了，换下一条
+                if done:
+                    finished += share[rel]
                     break
-            if body is None:
+                order.remove(base)
+                order.append(base)
+            if not done:
                 raise NeedFullInstall(f"{rel} 下载失败：" + "；".join(errors))
-            out = _contained_path(staging, rel)
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(body)
             report(0)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
@@ -245,12 +321,102 @@ def download(manifest: dict, changed: list[str], root: Path, sources=SOURCES, pr
     return staging
 
 
+CHUNK = 64 * 1024
+
+
+def _raw_limit(size: int, packed: int | None) -> int:
+    """下载最多收这么多字节：清单写了压缩后大小就按它，否则按原文件大小（gzip 最坏多一点头尾）。"""
+    return (packed if packed else size) + 64 * 1024
+
+
+def _answered(e: Exception) -> bool:
+    """服务器有应答（404 等状态码、内容不对）。连不上、超时、5xx 不算：同一条线路换原文件也多半一样。"""
+    if isinstance(e, requests.HTTPError):
+        code = getattr(e.response, "status_code", 0) or 0
+        return code < 500
+    return not isinstance(e, (requests.ConnectionError, requests.Timeout, OSError)) or isinstance(e, EOFError)
+
+
+def _fetch_to(url: str, out: Path, want: dict, *, gzipped: bool, max_raw: int, timeout: float, on_bytes=None) -> None:
+    """边下边解压、边算 SHA-256，直接写进暂存文件；超过大小马上停。整个文件不进内存。
+    校验不过或中途出错时删掉写了一半的文件。"""
+    part = out.with_name(out.name + ".part")
+    h = hashlib.sha256()
+    written = raw = 0
+    inflate = zlib.decompressobj(16 + zlib.MAX_WBITS) if gzipped else None
+    try:
+        with cloud.get_update(url, timeout=timeout, stream=True) as r, open(part, "wb") as f:
+            r.raise_for_status()
+            for chunk in r.iter_content(CHUNK):
+                raw += len(chunk)
+                if raw > max_raw:
+                    raise ValueError("下载的内容比清单写的大")
+                if on_bytes:
+                    on_bytes(len(chunk))
+                data = inflate.decompress(chunk, want["size"] + 1 - written) if inflate else chunk
+                if inflate and inflate.unconsumed_tail:
+                    raise ValueError("解压后比清单写的大")
+                written += len(data)
+                if written > want["size"]:
+                    raise ValueError("解压后比清单写的大" if inflate else "下载的内容比清单写的大")
+                h.update(data)
+                f.write(data)
+            if inflate:
+                rest = inflate.flush()
+                written += len(rest)
+                h.update(rest)
+                f.write(rest)
+                if not inflate.eof:
+                    raise EOFError("压缩文件不完整")
+            # 先落盘再改名：断电后不会留下名字对、内容是空的文件
+            f.flush()
+            os.fsync(f.fileno())
+        if written != want["size"] or h.hexdigest() != want["sha256"]:
+            raise ValueError("校验不对")
+        os.replace(part, out)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+
+
+def _validate_prepared(prepared: PreparedPatch, q) -> list[str]:
+    # 5.1 的 JSON 对象有属性名限制；把清单路径写成 PowerShell 的字面量。
+    return [
+        "  $before = @{",
+        *(f"    {q(rel)} = {q(digest) if digest else '$null'}" for rel, digest in prepared.before.items()),
+        "  }",
+        "  foreach ($rel in $before.Keys) {",
+        "    $current = $rel; $file = Join-Path $root $rel; $digest = $before[$rel]",
+        "    if ($null -eq $digest) { $matchesBefore = -not (Test-Path -LiteralPath $file) }",
+        "    else { try { $matchesBefore = (Get-Sha $file).Replace('-', '') -eq $digest }"
+        " catch { $matchesBefore = $false } }",
+        "    if (-not $matchesBefore) { throw 'Installed files changed; retry the update' }",
+        "  }",
+        "  $scan = Join-Path $root '_internal/lolhex'",
+        "  if (Test-Path -LiteralPath $scan -PathType Container) {",
+        "    foreach ($file in Get-ChildItem -LiteralPath $scan -Recurse -Force -File) {",
+        r"      $rel = $file.FullName.Substring($root.Length + 1).Replace('\', '/')",
+        "      if (-not $before.ContainsKey($rel)) { throw 'Installed file list changed; retry the update' }",
+        "    }",
+        "  }",
+        *(f"  $current = {q(rel)}; try {{ $match = (Get-Sha (Join-Path $new $current)).Replace('-', '') -eq {q(digest)} }}"
+          " catch { $match = $false }; if (-not $match) { throw 'Staged file changed; retry the update' }"
+          for rel, digest in prepared.expected.items()),
+    ]
+
+
 def apply_script(root: Path, changed: list[str], stale: list[str], pid: int, version: str,
-                 relaunch: str | None) -> str:
+                 relaunch: str | None, *, prepared: PreparedPatch | None = None) -> str:
     """生成替换文件的 PowerShell 脚本：等助手退出 → 旧文件挪到 _update_old → 新文件挪进来 →
     删掉新版本里没有的旧文件；任何一步失败就全部挪回去。最后重新打开助手。"""
     root = Path(root)
-    staging = _contained_path(root, STAGING)
+    stage_rel = STAGING
+    if prepared is not None:
+        if (root != prepared.root or version != prepared.version or changed != prepared.changed
+                or stale != prepared.stale or prepared.staging.parent != root / STAGE_ROOT):
+            raise NeedFullInstall("增量更新计划和暂存目录不一致")
+        stage_rel = prepared.staging.relative_to(root).as_posix()
+    staging = _contained_path(root, stage_rel)
     backup = _contained_path(root, BACKUP)
     for rel in changed + stale:
         _relative_path(rel)
@@ -264,22 +430,80 @@ def apply_script(root: Path, changed: list[str], stale: list[str], pid: int, ver
     lines = [
         "$ErrorActionPreference = 'Stop'",
         f"$root = {q(Path(root))}",
-        f"$new = Join-Path $root {q(STAGING)}",
+        f"$new = Join-Path $root {q(stage_rel)}",
         f"$old = Join-Path $root {q(BACKUP)}",
         f"$recovery = Join-Path $root {q(ROLLBACK_INCOMPLETE)}",
-        f"$changed = @({', '.join(q(r) for r in changed)})",
+        f"$changed = @({', '.join(q(r) for r in sorted(changed, key=lambda r: r == EXE))})",
         f"$stale = @({', '.join(q(r) for r in stale)})",
+        # 独占打开程序目录里的锁文件；被别人占着（共享冲突）就等，最多约 3 分钟。打不开别的原因（没权限）直接失败
+        f"$lockPath = Join-Path $root {q(TRANSACTION_LOCK)}",
+        "function Open-Gate {",
+        "  try { return [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None') }",
+        "  catch [IO.IOException] { return $null }",
+        "}",
+        "$gate = $null; $applyMutex = $null; $applyMutexGlobal = $null",
+        "$planMayBeStale = $false",
+        "try {",
+        "  $gate = Open-Gate",
+        "  if (-not $gate) {",
+        "    $planMayBeStale = $true",
+        "    $deadline = [DateTime]::UtcNow.AddSeconds(180)",
+        "    while (-not $gate -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500; $gate = Open-Gate }",
+        "  }",
+        "  if (-not $gate) { throw 'Timed out waiting for another installation or update' }",
+        "} catch {",
+        "  if ($gate) { $gate.Dispose() }",
+        "  [Console]::Error.WriteLine($_.ToString())",
+        # 对方可能仍在换文件，此时不自动运行安装目录里的 exe。
+        *(["  try { (New-Object -ComObject WScript.Shell).Popup(" +
+          q("另一个安装或更新尚未结束。请稍后重新打开助手，再试一次。") +
+          ", 20, 'AramHex', 48) | Out-Null } catch { }",
+          "  Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue",
+          "  Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue"] if prepared and relaunch else []),
+        "  exit 7",
+        "}",
+        "try {",
+        # 兼容还只检查旧更新标记的安装器（旧安装器先开始时无法参与新协议）。
+        f"$applyMutex = New-Object System.Threading.Mutex($false, {q(APPLY_MUTEX)})",
+        f"try {{ $applyMutexGlobal = New-Object System.Threading.Mutex($false, {q(APPLY_MUTEX_GLOBAL)}) }} catch {{ }}",
         # 等助手退出；30 秒还没退（例如卡在某个网络请求上）就结束它——只结束我们自己的这个进程
         f"$pid0 = {int(pid)}",
         "try { Wait-Process -Id $pid0 -Timeout 30 -ErrorAction Stop } catch { }",
         "if (Get-Process -Id $pid0 -ErrorAction SilentlyContinue) {"
         " Stop-Process -Id $pid0 -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }",
         "Start-Sleep -Milliseconds 500",
+        # 1.3.1：同一目录里别的助手进程（更新时玩家又双击打开、开机自启）会在换文件时加载到一半的新旧文件而崩，
+        # 或者占着文件让这次更新失败。挪文件前结束它们：只看这个目录下的 AramHex.exe，不碰别处装的
+        # 1.3.1 复核：每条语句单独一行。以前拼成一行、语句之间没有分号，PowerShell 整个脚本解析失败，一个文件都没换
+        "function Stop-Strays {",
+        "  $exe = [IO.Path]::GetFullPath((Join-Path $root 'AramHex.exe'))",
+        "  $hit = @(Get-Process -Name 'AramHex' -ErrorAction SilentlyContinue | Where-Object {"
+        " $_.Id -ne $PID -and $_.Path -and ([IO.Path]::GetFullPath($_.Path) -ieq $exe) })",
+        "  foreach ($p in $hit) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }",
+        "  if ($hit.Count) { Start-Sleep -Seconds 2 }",
+        "}",
+        "Stop-Strays",
         # 文件刚释放时常被占着（杀毒软件扫描等）：每次挪文件最多等约 1 分钟；文件本来就没有的不用等
         "function Move-Retry($from, $to) {"
         " if (-not (Test-Path -LiteralPath $from)) { throw 'file not found' }"
         " for ($i = 0; $i -lt 30; $i++) {"
         " try { Move-Item -LiteralPath $from $to -Force -ErrorAction Stop; return } catch { if ($i -eq 29) { throw }"
+        " Start-Sleep -Seconds 2 } } }",
+        # 1.3.1 复核：exe 不挪走，用 File.Replace 原位换成新的（同一磁盘上一步完成），目录里一直有 exe。
+        # $saved 是刚复制进 _update_old 的旧 exe。部分失败（1176/1177）会让原路径上没有文件：这时不再重试，
+        # 马上把旧 exe 复制回原处再报错，缺 exe 的时间尽量短，后面照常回滚。
+        # 1.3.1：传备份名 $parked（在 _update_old 里）。不传时 1177 会把旧 exe 改成一个随机的临时名留在安装目录里
+        "function Replace-Retry($from, $to, $saved) {"
+        " if (-not (Test-Path -LiteralPath $from)) { throw 'file not found' }"
+        " $parked = $saved + '.replaced';"
+        # 只读的旧 exe（例如从压缩包解出来的便携版）ReplaceFile 会拒绝，先去掉只读属性
+        " try { $f = Get-Item -LiteralPath $to -Force -ErrorAction Stop; if ($f.IsReadOnly) { $f.IsReadOnly = $false } } catch { }"
+        " for ($i = 0; $i -lt 30; $i++) {"
+        " try { if (Test-Path -LiteralPath $parked) { Remove-Item -LiteralPath $parked -Force -ErrorAction Stop };"
+        " [IO.File]::Replace($from, $to, $parked); return } catch { $e = $_;"
+        " if (-not (Test-Path -LiteralPath $to)) {"
+        " try { Copy-Item -LiteralPath $saved $to -Force -ErrorAction Stop } catch { }; throw $e };"
+        " if ($i -eq 29) { throw $e };"
         " Start-Sleep -Seconds 2 } } }",
         # 还原：源文件被占着（挪不动但读得了）就复制回去；目标被占着就等一会儿，最多约 18 秒
         "function Restore-File($from, $to) {"
@@ -287,6 +511,13 @@ def apply_script(root: Path, changed: list[str], stale: list[str], pid: int, ver
         " try { Move-Item -LiteralPath $from $to -Force -ErrorAction Stop; return } catch {"
         " try { Copy-Item -LiteralPath $from $to -Force -ErrorAction Stop; return } catch { if ($i -eq 9) { throw }"
         " Start-Sleep -Seconds 2 } } } }",
+        # 1.3.1：不用 Get-FileHash。它在 5.1 里是要自动加载的模块函数，环境变量 PSModulePath 被 PowerShell 7 改过时
+        # （从 PowerShell 7 窗口里打开的助手）加载不了，回滚会把没动过的 exe 当成要还原、误报 rollback_incomplete
+        "function Get-Sha($path) {",
+        "  $s = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')",
+        "  try { $h = [Security.Cryptography.SHA256]::Create(); try { [BitConverter]::ToString($h.ComputeHash($s)) }"
+        " finally { $h.Dispose() } } finally { $s.Dispose() }",
+        "}",
         # 删除：刚放下的文件也可能在被扫描，同样等一会儿，最多约 18 秒；本来就没有的不用等
         "function Remove-Retry($path) {"
         " for ($i = 0; $i -lt 10; $i++) {"
@@ -296,33 +527,76 @@ def apply_script(root: Path, changed: list[str], stale: list[str], pid: int, ver
         "$moved = @()",
         "$placed = @()",
         "$current = ''",
-        "$started = $false",
+        "$started = $false; $committed = $false",
         "$keepStaging = Test-Path -LiteralPath $recovery",
         "try {",
         "  if ($keepStaging) { throw 'Previous rollback incomplete; reinstall required' }",
+        # 下载前的 plan 不能跨过另一次安装/更新继续使用（对方可能已清掉暂存文件或改变目标版本）。
+        "  if ($planMayBeStale) { throw 'Another installation or update ran first; retry the update' }",
+        # 安装未收尾时，带 backup.ok 的 _setup_old 可能是唯一完整版本；交给完整安装修复，不靠增量猜哪一代该作废。
+        # 没有 backup.ok 的只是没删干净的残留（安装器不会拿它恢复），不挡增量更新，留给下次安装清理
+        "  $current = '_setup_old'",
+        f"  if ((Test-Path -LiteralPath (Join-Path $root {q(SETUP_BACKUP + '/backup.ok')}) -PathType Leaf) -and -not ("
+        + " -or ".join(f"(Test-Path -LiteralPath (Join-Path $root {q(mark)}) -PathType Leaf)"
+                      for mark in SETUP_RETIRED) + ")) { throw 'Previous installation unfinished; use the full installer' }",
+        # 另一事务可能早在本脚本拿锁前就结束了；即使没有等待也要重新核对。
+        *(_validate_prepared(prepared, q) if prepared else []),
         # 上次留下的备份删不掉就不更新：不能和这次的备份混在一起；走下面的失败分支，记下原因并重新打开助手
         f"  $current = {q(BACKUP)}",
         "  Remove-Retry $old",
         f"  Set-Content -LiteralPath $recovery -Value {q(UPDATE_INTERRUPTED)} -Encoding UTF8",
         "  $started = $true",
-        "  foreach ($rel in $changed + $stale) {",
+        "  Stop-Strays",
+        # 1.3.1 复核：逐个文件“旧的挪走、新的马上放进来”，AramHex.exe 放最后。exe 先复制一份旧的进备份，
+        # 再原位替换，中间没有缺 exe 的时刻：换文件的进程被强杀时，目录里总有一个能双击打开的 exe
+        # （旧版或新版），打开后能看到 rollback_incomplete 的提示
+        "  foreach ($rel in $stale + $changed) {",
         "    $current = $rel",
         "    $dst = Join-Path $root $rel",
         "    if (Test-Path -LiteralPath $dst) {",
         "      $bak = Join-Path $old $rel",
         "      New-Item -ItemType Directory -Force (Split-Path $bak) | Out-Null",
+        f"      if ($rel -eq {q(EXE)} -and $changed -contains $rel) {{",
+        # 换文件期间玩家可能又双击打开了旧 exe：替换前再结束一次，否则正在运行的 exe 换不掉
+        "        Stop-Strays",
+        "        Copy-Item -LiteralPath $dst $bak -Force",
+        "        $moved += $rel",
+        "        Replace-Retry (Join-Path $new $rel) $dst $bak",
+        "        $placed += $rel",
+        "        continue",
+        "      }",
         "      Move-Retry $dst $bak",
         "      $moved += $rel",
         "    }",
-        "  }",
-        "  foreach ($rel in $changed) {",
-        "    $current = $rel",
-        "    $dst = Join-Path $root $rel",
-        "    New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null",
-        "    Move-Retry (Join-Path $new $rel) $dst",
-        "    $placed += $rel",
+        "    if ($changed -contains $rel) {",
+        "      New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null",
+        "      Move-Retry (Join-Path $new $rel) $dst",
+        "      $placed += $rel",
+        "    }",
         "  }",
         "  Remove-Item -LiteralPath $recovery -Force",
+        "  $committed = $true",
+        "} catch {",
+        "  $reason = $current + ': ' + $_.ToString()",  # 写明卡在哪个文件，下次启动记进日志
+        # 有旧文件的会被直接覆盖，这里只删新版本新增的文件
+        "  $restored = $true",
+        "  foreach ($rel in $placed) { if ($moved -notcontains $rel) { try {"
+        " Remove-Retry (Join-Path $root $rel) } catch { $restored = $false } } }",
+        # exe 是复制进备份、原位替换的：没换成时目录里的就是旧 exe（和备份一模一样），不用还原。
+        # 这时它常常还被占着，硬要还原会失败，误报 rollback_incomplete，用户只能重装
+        "  foreach ($rel in $moved) { $dst = Join-Path $root $rel; $same = $false;"
+        f" if ($rel -eq {q(EXE)}) {{ try {{ $same = (Get-Sha $dst) -eq (Get-Sha (Join-Path $old $rel)) }} catch {{ }} }}"
+        " if ($same) { continue }"
+        " try { New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null;"
+        " Restore-File (Join-Path $old $rel) $dst } catch { $restored = $false } }",
+        "  if ($started) {",
+        "    if ($restored) { Remove-Item -LiteralPath $recovery -Force -ErrorAction SilentlyContinue }",
+        "    else { Set-Content -LiteralPath $recovery -Value $reason -Encoding UTF8 }",
+        "  }",
+        # 磁盘满时这里也可能写不进：不能让它中断脚本，后面还要清理和重新打开助手
+        "  try { Set-Content -LiteralPath (Join-Path $root 'update-failed.txt') -Value $reason -Encoding UTF8 } catch { }",
+        "}",
+        "if ($committed) {",
         # 只改本目录的安装信息；便携版与其他目录里的安装版互不影响。
         "  if (-not (Test-Path -LiteralPath (Join-Path $root 'portable.txt'))) {",
         f"    foreach ($hive in 'HKCU:\\', 'HKLM:\\') {{ try {{ $k = $hive + {q(UNINSTALL_KEY)}; "
@@ -331,23 +605,14 @@ def apply_script(root: Path, changed: list[str], stale: list[str], pid: int, ver
         f"Set-ItemProperty -LiteralPath $k -Name DisplayVersion -Value {q(version)} -ErrorAction Stop }} }} }} "
         "catch { } }",
         "  }",
-        "  Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue",
-        "} catch {",
-        "  $reason = $current + ': ' + $_.ToString()",  # 写明卡在哪个文件，下次启动记进日志
-        # 有旧文件的会被直接覆盖，这里只删新版本新增的文件
-        "  $restored = $true",
-        "  foreach ($rel in $placed) { if ($moved -notcontains $rel) { try {"
-        " Remove-Retry (Join-Path $root $rel) } catch { $restored = $false } } }",
-        "  foreach ($rel in $moved) { $dst = Join-Path $root $rel; try {"
-        " New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null;"
-        " Restore-File (Join-Path $old $rel) $dst } catch { $restored = $false } }",
-        "  if ($started) {",
-        "    if ($restored) { Remove-Item -LiteralPath $recovery -Force -ErrorAction SilentlyContinue }",
-        "    else { Set-Content -LiteralPath $recovery -Value $reason -Encoding UTF8 }",
-        "  }",
-        "  Set-Content -LiteralPath (Join-Path $root 'update-failed.txt') -Value $reason -Encoding UTF8",
+        "  Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue",
         "}",
-        "if (-not $keepStaging) { Remove-Item -Recurse -Force $new -ErrorAction SilentlyContinue }",
+        "if (-not $keepStaging) { Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue }",
+        "} finally {",
+        "  if ($applyMutex) { $applyMutex.Dispose() }",
+        "  if ($applyMutexGlobal) { $applyMutexGlobal.Dispose() }",
+        "  $gate.Dispose()",
+        "}",
     ]
     if relaunch:
         lines.append(f"Start-Process -FilePath {q(relaunch)} -WorkingDirectory $root")
@@ -366,11 +631,14 @@ def _powershell_fallback() -> str | None:
 
 
 def launch_apply(root: Path, changed: list[str], stale: list[str], version: str,
-                 relaunch: str | None = None, pid: int | None = None, wait: bool = False) -> Path:
+                 relaunch: str | None = None, pid: int | None = None, wait: bool = False,
+                 *, prepared: PreparedPatch | None = None) -> Path:
     """写出并启动替换脚本。调用后助手应当马上退出，让出文件。"""
-    script = Path(tempfile.gettempdir()) / f"aramhex-apply-{version}-{os.getpid()}.ps1"
-    body = apply_script(root, changed, stale, pid or os.getpid(), version, relaunch)
-    script.write_text(body, encoding="utf-8-sig")  # Windows PowerShell 5.1 要 BOM 才按 UTF-8 读中文路径
+    body = apply_script(root, changed, stale, pid or os.getpid(), version, relaunch, prepared=prepared)
+    with tempfile.NamedTemporaryFile(mode="w", prefix="aramhex-apply-", suffix=".ps1", delete=False,
+                                     encoding="utf-8-sig") as f:
+        script = Path(f.name)
+        f.write(body)  # Windows PowerShell 5.1 要 BOM 才按 UTF-8 读中文路径
     args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
             "-File", str(script)]
 
@@ -385,13 +653,17 @@ def launch_apply(root: Path, changed: list[str], stale: list[str], version: str,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     try:
-        start(args)  # 绝大多数电脑走这里，和以前完全一样
-    except FileNotFoundError:
-        fallback = _powershell_fallback()
-        if not fallback:
-            raise
-        log.info("PATH 里找不到 powershell.exe，改用系统目录里的")
-        start([fallback] + args[1:])
+        try:
+            start(args)  # 绝大多数电脑走这里，和以前完全一样
+        except FileNotFoundError:
+            fallback = _powershell_fallback()
+            if not fallback:
+                raise
+            log.info("PATH 里找不到 powershell.exe，改用系统目录里的")
+            start([fallback] + args[1:])
+    except OSError:
+        script.unlink(missing_ok=True)
+        raise
     return script
 
 
@@ -436,9 +708,24 @@ def install_root() -> Path | None:
 RANK_MIN_BYTES = 3 * 1024 * 1024  # 要下载的超过这么多才测速挑线路
 
 
-def rank_by_speed(sources: list[str], rel: str, sample: int = 256 * 1024, timeout: float = 6) -> list[str]:
+OFFICIAL_MIN_SHARE = 0.5  # 指定线路测速不低于最快线路的这个比例，就排第一（云控 update.prefer_min_share 可改）
+
+
+def probe_file(manifest: dict, changed: list[str]) -> str:
+    """测速用的文件：要换的文件里最大的那个。清单有压缩版时测 .gz，和实际下载的一样
+    （123 备用线路的 .json、.zip 只放了压缩版，测原文件会是 0；1.3.1 复核）。"""
+    rel = max(changed, key=lambda r: manifest["files"][r]["size"])
+    return rel + ".gz" if manifest.get("encoding") == "gzip" else rel
+
+
+def rank_by_speed(sources: list[str], rel: str, sample: int = 256 * 1024, timeout: float = 6,
+                  prefer=(), share: float = OFFICIAL_MIN_SHARE, min_kbps: float = 0) -> list[str]:
     """几条线路同时下载同一个文件的前 256KB，按速度从快到慢排。连不上的排最后。
-    国内实测：GitHub 32KB/s，jsDelivr 的 gcore 节点 207KB/s——不能"GitHub 能连上就一直用它"。"""
+    国内实测：GitHub 32KB/s，jsDelivr 的 gcore 节点 207KB/s——不能"GitHub 能连上就一直用它"。
+    prefer（云控指定的那组，默认官网）里最快的一条能连上、且不算太慢（不低于最快线路的 share，
+    或者 min_kbps 大于 0 时达到 min_kbps KB/s），就把它排第一。测出 0 的线路不会因为指定而排第一，
+    但仍留在末尾兜底（前面的都下载失败时再试）；全都测出 0 时保持原来的顺序。
+    要下载的不到 RANK_MIN_BYTES 时根本不测速，直接用拿到清单的线路（见 prepare）。"""
     import time
     from concurrent.futures import ThreadPoolExecutor
 
@@ -461,8 +748,30 @@ def rank_by_speed(sources: list[str], rel: str, sample: int = 256 * 1024, timeou
     with ThreadPoolExecutor(max_workers=len(sources)) as pool:
         speeds = list(pool.map(probe, sources))
     order = sorted(range(len(sources)), key=lambda i: -speeds[i])
-    log.info("线路测速（KB/s）：%s", "，".join(f"{sources[i].split('/')[2]} {speeds[i] / 1024:.0f}" for i in order))
+    best = speeds[order[0]] if order else 0.0
+    mine = [i for i in order if sources[i] in set(prefer)]
+    picked = ""
+    if mine and mine[0] != order[0]:
+        v = speeds[mine[0]]
+        if v > 0 and (v >= best * share or (min_kbps > 0 and v >= min_kbps * 1024)):
+            order.remove(mine[0])
+            order.insert(0, mine[0])
+            picked = f"，指定线路 {sources[mine[0]].split('/')[2]} 不算太慢，先用它"
+    log.info("线路测速（KB/s）：%s%s", "，".join(f"{sources[i].split('/')[2]} {speeds[i] / 1024:.0f}" for i in order),
+             picked)
     return [sources[i] for i in order]
+
+
+# 换文件时最长的路径在暂存目录里：<root>\_update_stage\p-xxxxxxxx\<文件>.part（_update_old 那边更短）
+_STAGE_EXTRA = len("\\" + STAGE_ROOT + "\\p-xxxxxxxx\\") + len(".part")
+
+
+def check_path_length(root: Path, rels: list[str]) -> None:
+    """安装目录太深时，暂存、备份目录里的路径会超过 Windows 的上限，挪到一半失败。下载前就停下。"""
+    deepest = max((len(rel) for rel in rels), default=0)
+    if len(str(root)) + _STAGE_EXTRA + deepest > MAX_PATH_LEN:
+        raise PathTooLong(f"软件所在的文件夹路径太长（{len(str(root))} 个字符），自动更新放不下新文件。"
+                          "请把软件重新安装（或把便携版解压）到短一点的文件夹，比如 D:\\AramHex。")
 
 
 def _check_writable(root: Path) -> None:
@@ -475,14 +784,17 @@ def _check_writable(root: Path) -> None:
 
 
 def prepare(version: str, progress=None, root: Path | None = None, sources=None,
-            phase=None) -> tuple[list[str], list[str]]:
-    """查清单、比较、下载。成功返回 (变了的文件, 要删的文件)，下一步调 launch_apply；不能增量就抛 NeedFullInstall。"""
+            phase=None) -> PreparedPatch:
+    """查清单、比较、下载。返回与本次暂存及下载前文件状态绑定的计划。"""
     sources = sources or sources_for(version)
     root = root or install_root()
     if root is None:
         raise NeedFullInstall("源码运行，不做增量更新")
+    root = Path(root).resolve()
     if not official.updatable():
         raise NeedFullInstall("不是官方安装包，不自动更新")
+    if (root / SETUP_BACKUP / "backup.ok").is_file() and not any((root / mark).is_file() for mark in SETUP_RETIRED):
+        raise IncompleteRollback("上次安装尚未完成，请使用完整安装包修复；已保留原有备份。")
     if rollback_incomplete(root):
         raise IncompleteRollback("上次更新未能完整还原，请重新下载安装包（便携版解压到新目录）；已保留旧文件备份")
     _check_writable(root)  # 下载前就查，不让玩家白等，也不误报成下载失败
@@ -490,9 +802,11 @@ def prepare(version: str, progress=None, root: Path | None = None, sources=None,
     say("检查更新文件…")
     manifest, base = fetch_manifest(version, sources)
     say("比对本机文件…")
-    changed, stale = plan(manifest, root)
+    before: dict[str, str | None] = {}
+    changed, stale = plan(manifest, root, before=before)
     if not changed and not stale:
         raise NeedFullInstall("本机文件已经和新版本一样")
+    check_path_length(root, changed + stale)
     log.info("增量更新到 %s：%d 个文件要换（%.1f MB），清单来自 %s", version, len(changed),
              sum(manifest["files"][r]["size"] for r in changed) / 1e6, base)
     say("下载更新…")
@@ -500,9 +814,21 @@ def prepare(version: str, progress=None, root: Path | None = None, sources=None,
     size = sum(manifest["files"][r]["size"] for r in changed)
     if len(order) > 1 and changed and size >= RANK_MIN_BYTES:  # 小更新直接用拿到清单的线路，测速反而更慢
         say("挑选最快的下载线路…")
-        order = rank_by_speed(order, max(changed, key=lambda r: manifest["files"][r]["size"]))
-    download(manifest, changed, root, order, progress)
-    return changed, stale
+        order = rank_by_speed(order, probe_file(manifest, changed), prefer=preferred_sources(version),
+                              share=cloud.update_prefer_share(), min_kbps=cloud.update_prefer_kbps())
+    cache = _contained_path(root, STAGE_ROOT)
+    try:
+        cache.mkdir(exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix="p-", dir=cache))
+    except OSError as e:
+        raise NotWritable(str(e)) from e
+    try:
+        download(manifest, changed, root, order, progress, staging=staging)
+        expected = {rel: manifest["files"][rel]["sha256"] for rel in changed}
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return PreparedPatch(root, version, changed, stale, staging, before, expected)
 
 
 def blockers(previous: dict, current: dict) -> list[str]:

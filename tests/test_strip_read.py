@@ -1,3 +1,4 @@
+import pytest
 """标题条读卡：名字完全对上时颜色冲突也信文字；读的时候被别的线程清空不报错。"""
 import numpy as np
 
@@ -5,6 +6,14 @@ import lolhex.vision.cardframe as cardframe
 from lolhex.vision.detector import AugmentDetector, Calibration
 from lolhex.vision.matcher import NameMatcher
 from lolhex.vision.window import Rect
+
+
+@pytest.fixture(autouse=True)
+def _all_columns(monkeypatch):
+    """这些用例的识别替身按调用顺序给结果，空闲时又按“每列都读”数次数：关掉 1.3.1 的空闲先读一列。
+    先读一列另有用例（test_perf_batch_131.py）。"""
+    from lolhex import cloud
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"strip_probe": False}}))
 
 NAMES = {"2078": "连锁反应", "1005": "喂呜喂呜", "1420": "咏叹奏鸣", "1001": "泰坦的坚决"}
 

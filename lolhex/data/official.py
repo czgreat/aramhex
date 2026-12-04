@@ -14,7 +14,7 @@ import re
 import shutil
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from contextlib import nullcontext
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
@@ -260,12 +260,37 @@ def _atomic_json(path: Path, obj: dict) -> None:
     temporary.replace(path)
 
 
+def core_release(payload: dict) -> dict:
+    """官方资料 components.core_release 里客户端用得上的几项（1.3.1）：三件套默认用哪个人群、哪些英雄改用全体、
+    局数门槛。格式不对的项当没有，旧资料没有这一段时返回空字典（界面照旧）。"""
+    raw = ((payload.get("heroes") or {}).get("components") or {}).get("core_release")
+    if not isinstance(raw, dict):
+        return {}
+    ids = lambda v: frozenset(x for x in v if isinstance(x, str) and x.isdigit()) if isinstance(v, list) else frozenset()
+    out: dict = {}
+    if raw.get("default_band") in ("high", "all"):
+        out["default_band"] = raw["default_band"]
+    out["all_heroes"] = ids(raw.get("all_fallback_heroes"))
+    # 用了外部数据的英雄（不是我们统计的人群）不标
+    external = raw.get("external_source_heroes")
+    out["external_heroes"] = frozenset(k for k in external if isinstance(k, str)) if isinstance(external, dict) else frozenset()
+    overrides = raw.get("hero_overrides")
+    out["overrides"] = ({k: v["population"] for k, v in overrides.items()
+                         if isinstance(v, dict) and v.get("population") in ("high", "all")}
+                        if isinstance(overrides, dict) else {})
+    m = raw.get("minimum_games")
+    if type(m) is int and 0 < m <= 10**7:
+        out["minimum_games"] = m
+    return out
+
+
 @dataclass(frozen=True)
 class OfficialSnapshot:
     static: dict
     heroes: dict
     manifest: dict
     origin: str
+    core_release: dict = field(default_factory=dict)
 
     @property
     def revision(self) -> int:
@@ -298,7 +323,8 @@ class ManagedOfficial:
         self._bundled_floor = (_version(payload["static"]["patch"]), payload["static"]["generated"])
         self.snapshot = OfficialSnapshot(payload["static"], payload["heroes"]["heroes"],
                                          {"revision": 0, "patch": payload["static"]["patch"],
-                                          "source_date": payload["static"]["generated"]}, "bundled")
+                                          "source_date": payload["static"]["generated"]}, "bundled",
+                                         core_release(payload))
         active = self._load_pointer("active.json")
         if active:
             self.snapshot = active[1]
@@ -343,7 +369,8 @@ class ManagedOfficial:
 
     @staticmethod
     def _snapshot(payload: dict, manifest: dict) -> OfficialSnapshot:
-        return OfficialSnapshot(payload["static"], payload["heroes"]["heroes"], manifest, "downloaded")
+        return OfficialSnapshot(payload["static"], payload["heroes"]["heroes"], manifest, "downloaded",
+                                core_release(payload))
 
     def _check_hero_coverage(self, payload: dict) -> None:
         required = self._bundled_hero_ids | set(self.snapshot.heroes)

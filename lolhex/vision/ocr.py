@@ -14,6 +14,7 @@ import logging
 import math
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from types import SimpleNamespace
@@ -74,6 +75,11 @@ class OCR:
                 versions.append(f"{package}={version(package)}")
             except PackageNotFoundError:
                 versions.append(f"{package}=unknown")
+        try:
+            from .matcher import implementation
+            versions.append(f"rapidfuzz={version('rapidfuzz')}/{implementation()}")
+        except (PackageNotFoundError, ImportError):
+            versions.append("rapidfuzz=unknown")
         sessions = []
         for name in ("text_det", "text_rec"):
             session = getattr(getattr(getattr(self._engine, name, None), "session", None), "session", None)
@@ -102,11 +108,29 @@ class OCR:
                 cls._inst = cls()
             return cls._inst
 
-    def detect(self, img: np.ndarray) -> list[TextLine]:
+    @contextmanager
+    def _upscale_limit(self, img, max_upscale: float | None):
+        """检测前 RapidOCR 默认把短边放大到 736（Det.limit_type=min）。小图（选英雄卡的称号条约 90 像素高、
+        启动预热的样图）会被放大七八倍，一次检测要 1 秒左右。max_upscale 给了就最多放大这么多倍
+        （1 = 不放大）；只在这一次调用里改，调用方须已拿着 self._lock。"""
+        det = getattr(self._engine, "text_det", None)
+        limit = getattr(det, "limit_side_len", None)
+        if max_upscale is None or getattr(det, "limit_type", None) != "min" or not isinstance(limit, (int, float)):
+            yield
+            return
+        short = max(1, min(img.shape[:2]))
+        det.limit_side_len = max(1, min(int(limit), round(short * max(1.0, float(max_upscale)))))
+        try:
+            yield
+        finally:
+            det.limit_side_len = limit
+
+    def detect(self, img: np.ndarray, max_upscale: float | None = None) -> list[TextLine]:
         started = time.perf_counter()
         with self._lock:
             acquired = time.perf_counter()
-            r = self._engine(img, use_det=True, use_cls=False, use_rec=True)
+            with self._upscale_limit(img, max_upscale):
+                r = self._engine(img, use_det=True, use_cls=False, use_rec=True)
         finished = time.perf_counter()
         self._profile("整块", img, r, started, acquired, finished)
         lines = []
@@ -151,7 +175,7 @@ class OCR:
         except RapidOCRError:
             return None
 
-    def detect_prioritized(self, img, prioritize, accept):
+    def detect_prioritized(self, img, prioritize, accept, max_upscale: float | None = None):
         """Detect once; try likely titles, otherwise recognize every remaining crop.
 
         Candidate failure never means absence. Each detected crop is recognized at
@@ -160,12 +184,13 @@ class OCR:
         """
         required = ("load_img", "preprocess_img", "detect_and_crop", "recognize_txt")
         if not all(callable(getattr(self._engine, name, None)) for name in required):
-            lines = self.detect(img)
+            lines = self.detect(img) if max_upscale is None else self.detect(img, max_upscale)
             return lines, {"detected": len(lines), "recognized": len(lines), "early": False}
         started = time.perf_counter()
         with self._lock:
             acquired = time.perf_counter()
-            boxes, crops, det_s = self._regions(img)
+            with self._upscale_limit(img, max_upscale):
+                boxes, crops, det_s = self._regions(img)
             decoded, rec_s = {}, 0.0
             threshold = float(getattr(self._engine, "text_score", .5))
 

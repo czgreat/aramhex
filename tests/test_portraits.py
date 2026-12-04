@@ -279,8 +279,11 @@ def test_clicking_own_panel_keeps_client_foreground(monkeypatch):
     assert not win.is_foreground(111)
 
 
-def test_memo_retries_unrecognized_until_found():
-    """称号淡入时先认不出；画面只差一点（缩略图没超阈值）也要重认，不能一直用"认不出"的缓存。"""
+def test_memo_retries_unrecognized_until_found(monkeypatch):
+    """称号淡入时先认不出；画面只差一点（缩略图没超阈值）也要重认，不能一直用"认不出"的缓存。
+    （1.3.1 的大厅缓存会把一模一样的画面上“没认出”复用 2 秒，见 test_perf_batch_131.py；这里按 1.3.0 测）"""
+    from lolhex import cloud
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"lobby_cache": False}}))
     memo = champselect.Memo()
     results = iter([None, None, "268"])
     calls = []

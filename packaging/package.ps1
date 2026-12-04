@@ -54,7 +54,11 @@ try {
                   "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
             Where-Object { $_ } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
         if (-not $iscc) { throw '缺少 Inno Setup 6：winget install --id JRSoftware.InnoSetup -e' }
-        $defines = @("/DAppVersion=$Version", "/DDist=$Dist", "/DOutDir=$work")
+        # 新版里最长的相对路径（含 _internal\）：安装器据此判断安装目录是不是太深，放不下 _setup_old 里的备份
+        $distRoot = (Resolve-Path -LiteralPath $Dist).Path.TrimEnd('\')
+        $maxRel = (Get-ChildItem -LiteralPath $distRoot -Recurse -Force |
+            ForEach-Object { $_.FullName.Length - $distRoot.Length - 1 } | Measure-Object -Maximum).Maximum
+        $defines = @("/DAppVersion=$Version", "/DDist=$Dist", "/DOutDir=$work", "/DMaxRelPath=$([int]$maxRel)")
         if ($Terms) { $defines += "/DTerms=$Terms" }
         & $iscc @defines (Join-Path $PSScriptRoot 'LolHex.iss')
         if ($LASTEXITCODE) { throw 'Inno Setup 编译失败' }

@@ -33,7 +33,7 @@ from .herosearch import hero_completer
 
 RARITY_CN = {"silver": "白银", "gold": "黄金", "prismatic": "棱彩"}
 # 云控强制设置时提示用的名字
-SETTING_NAMES = {"idle_ocr_guard": "空闲时减少识别开销", "overlay_on_demand": "对局中按需显示浮窗按钮", "show_winrate": "显示胜率数字", "overlay": "显示游戏内浮窗", "overlay_corner": "浮窗位置",
+SETTING_NAMES = {"idle_ocr_guard": "空闲时减少识别开销", "overlay_on_demand": "对局中按需显示浮窗按钮", "overlay_pinned": "对局中一直显示浮窗按钮", "show_winrate": "显示胜率数字", "overlay": "显示游戏内浮窗", "overlay_corner": "浮窗位置",
                  "badge_position": "三选一标签", "speed": "识别频率",
                  "check_data_updates": "自动获取最新海克斯数据", "game_lang": "游戏语言", "data_band": "参考分数段"}
 VERDICT_CN = {"best": ("首选", "#2e9d5b"), "ok": ("可选", "#3b7dd8"), "reroll": ("可考虑刷新", "#d0533f"),
@@ -158,7 +158,7 @@ class UpdateWorker(QThread):
     uptodate = Signal()
     progress = Signal(int, int)
     ready = Signal(str)
-    patched = Signal(list, list)
+    patched = Signal(object)
     phase = Signal(str)  # 当前在做什么（检查更新文件 / 比对本机文件 / 下载更新 / 下载安装包）
     failed = Signal(str)
     data_done = Signal(str)
@@ -187,8 +187,13 @@ class UpdateWorker(QThread):
             else:
                 log = logging.getLogger(__name__)
                 try:
-                    changed, stale = patch.prepare(self.info["version"], self.progress.emit, phase=self.phase.emit)
-                    self.patched.emit(changed, stale)
+                    prepared = patch.prepare(self.info["version"], self.progress.emit, phase=self.phase.emit)
+                    self.patched.emit(prepared)
+                    return
+                except patch.PathTooLong as e:
+                    # 完整安装包在这么深的目录里也装不了：直接说原因，不白下载安装包
+                    log.info("安装目录太深：%s", e)
+                    self.manual.emit(str(e), update.pan_links())
                     return
                 except patch.NotWritable as e:
                     log.info("软件所在的文件夹不能写入：%s", e)
@@ -451,9 +456,15 @@ class MainWindow(QMainWindow):
         if hasattr(panel, "bg_picked"):
             panel.bg_picked.connect(self._bg_picked)
         # 1.2.0：不再有详情快捷键（不好按），只靠鼠标唤出，这里写明怎么唤出
-        self.corner_hint = QLabel("按钮游戏内隐藏，鼠标移过去浮现")
+        self.corner_hint = QLabel(self.CORNER_HINT)
         self.corner_hint.setWordWrap(True)
         theme.mark(self.corner_hint, muted=True)
+        # 1.3.1：对局中一直显示浮窗按钮（GitHub issue #12）。云控 features.overlay_pin_option=false 时不显示、不生效
+        self.set_pinned = QCheckBox("对局中一直显示浮窗按钮")
+        self.set_pinned.setChecked(s.overlay_pinned is True)
+        self.set_pinned.setToolTip("默认收起详情后按钮隐藏，鼠标移过去浮现。\n"
+                                   "打开后按钮一直留在游戏画面上；部分电脑可能因此锁帧、掉帧。")
+        self.set_pinned.toggled.connect(self._pinned_edited)
         self.set_hotkey = QKeySequenceEdit(QKeySequence(s.overlay_hotkey))
         self.set_hotkey.setMaximumSequenceLength(1)
         self.set_hotkey.setClearButtonEnabled(True)
@@ -502,8 +513,9 @@ class MainWindow(QMainWindow):
 
         g.addWidget(label("游戏语言"), 0, 0)
         g.addWidget(self.set_lang, 0, 1, 1, 2)
-        g.addWidget(label("浮窗位置"), 2, 0)
-        g.addWidget(self.set_corner, 2, 1, 1, 2)
+        g.addWidget(label("浮窗位置"), 1, 0)
+        g.addWidget(self.set_corner, 1, 1, 1, 2)
+        g.addWidget(self.set_pinned, 2, 1, 1, 2)
         g.addWidget(self.corner_hint, 3, 1, 1, 2)
         g.addWidget(self.hotkey_label, 4, 0)
         g.addWidget(self.hotkey_box, 4, 1, 1, 2)
@@ -605,7 +617,7 @@ class MainWindow(QMainWindow):
         self.rank_result.setText(text or "<span style='color:#777'>填自己的「名字#编号」，查区内排名，自动选对应分段</span>")
         r = (res or {}).get("results") or []
         if hasattr(self, "my_rank_label"):
-            self.my_rank_label.setText(f"你：{r[0]['band_name']}（前 {rank.top_pct(r[0]['top'])}）" if r else "")
+            self.my_rank_label.setText(f"你：{escape(str(r[0]['band_name']))}（前 {rank.top_pct(r[0]['top'])}）" if r else "")
             self.my_rank_label.setVisible(bool(r))
 
     def _retire_when_done(self, attr: str, worker) -> None:
@@ -795,6 +807,7 @@ class MainWindow(QMainWindow):
                  (self.set_corner, lambda w: w.setCurrentIndex(0 if s.overlay_corner == "top-right" else 1)),
                  (self.set_badge, lambda w: w.setCurrentIndex(max(0, w.findData(s.badge_position)))),
                  (self.set_lang, lambda w: w.setCurrentIndex(max(0, w.findData(s.game_lang)))),
+                 (self.set_pinned, lambda w: w.setChecked(s.overlay_pinned is True)),
                  (self.band_box, lambda w: w.setCurrentIndex(max(0, w.findData(s.data_band or ""))))]
         for w, fn in pairs:
             old = w.blockSignals(True)
@@ -803,6 +816,34 @@ class MainWindow(QMainWindow):
             finally:
                 w.blockSignals(old)
         self.badge_preview.set_position(s.badge_position)
+        self._show_hotkey_row()
+
+    CORNER_HINT = "按钮游戏内隐藏，鼠标移过去浮现"
+    PINNED_HINT = "按钮一直显示；如果游戏锁帧、掉帧，请取消勾选"
+    PINNED_WARN = ("打开后，对局里浮窗按钮会一直留在游戏画面上。\n\n"
+                   "部分电脑上，游戏上面一直盖着窗口可能导致锁帧（帧率被限制在显示器刷新率）或掉帧。"
+                   "如果打开后游戏变卡，请回来取消勾选。\n\n要打开吗？")
+
+    def _pin_allowed(self) -> bool:
+        return cloud.feature("overlay_pin_option")
+
+    def _pinned_edited(self, on: bool) -> None:
+        """勾上前先提示可能锁帧，点「取消」不改；改了马上生效、写进设置文件。"""
+        s = self.engine.settings
+        if on and not s.overlay_pinned:
+            ask = QMessageBox.question(self, "对局中一直显示浮窗按钮", self.PINNED_WARN,
+                                       QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+            if ask != QMessageBox.Yes:
+                old = self.set_pinned.blockSignals(True)
+                self.set_pinned.setChecked(False)
+                self.set_pinned.blockSignals(old)
+                return
+        if on == s.overlay_pinned:
+            return
+        s.set_by_user("overlay_pinned", on)
+        logging.getLogger(__name__).info("设置：对局中一直显示浮窗按钮 %s", "开" if on else "关")
+        self._show_hotkey_row()
+        self._write_settings()
 
     def _show_hotkey_row(self) -> None:
         """1.2.0 起设置页不显示「详情快捷键」，「浮窗位置」下面写怎么用鼠标唤出；
@@ -811,6 +852,11 @@ class MainWindow(QMainWindow):
         self.hotkey_label.setVisible(on)
         self.hotkey_box.setVisible(on)
         self.corner_hint.setVisible(not on)
+        # 1.3.1「对局中一直显示浮窗按钮」：云控关掉时不显示（也不生效，见 Engine.on_demand）；勾着时说明改成锁帧提醒
+        allowed = self._pin_allowed()
+        self.set_pinned.setVisible(allowed)
+        pinned = allowed and self.engine.settings.overlay_pinned is True
+        self.corner_hint.setText(self.PINNED_HINT if pinned else self.CORNER_HINT)
 
     def _apply_cloud(self, cfg: dict):
         if hasattr(self.engine, "cloud_changed"):
@@ -1110,12 +1156,13 @@ class MainWindow(QMainWindow):
         self._update_stage = text
         show_progress(self.update_progress, text)
 
-    def _apply_patch(self, changed: list, stale: list):
+    def _apply_patch(self, prepared: patch.PreparedPatch):
         show_progress(self.update_progress, "下载完成，正在重启助手…", 1, 1)
-        root = patch.install_root()
         try:
-            patch.launch_apply(root, changed, stale, self._update_info["version"], relaunch=str(root / "AramHex.exe"))
-        except OSError as e:
+            patch.launch_apply(prepared.root, prepared.changed, prepared.stale, prepared.version,
+                               relaunch=str(prepared.root / patch.EXE), prepared=prepared)
+        except (OSError, patch.NeedFullInstall) as e:
+            patch.discard_prepared(prepared)
             return self._update_failed(str(e))
         self.tray.quit()  # 退出让出文件；替换完自动重新打开
         hard_exit_later()

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import recommend
+from . import cloud, recommend
 
 MIN_SHARE = 0.1     # 旧的非核心出装栏目仍按现有规则过滤低出场组合。
 
@@ -68,9 +68,28 @@ def hero_panel(store, hero_key, k: int = 300, *, allow_network: bool = True) -> 
     b = data.get("builds") or {}
     # 核心三件由资料包完成样本筛选和推荐排序；其他旧栏目保持原有客户端规则。
     # 1.1.7：选了前 5% 且这个英雄前 5% 有够格路线时换成前 5% 的，否则用资料包里的全体（选了分段时标「全体」）。
-    band_core = store.core_builds(hid) if hasattr(store, "core_builds") else None
-    core = band_core or b.get("core", [])
-    core_band = store.equipment_label(bool(band_core)) if hasattr(store, "equipment_label") and core else None
+    # 1.3.1：局数不到门槛的路线不显示，不够三条就少显示几条，一条都没有就不显示这一栏（云控 core_min_games）。
+    # 前 5% 的路线筛完一条不剩时退回全体，标签按实际用的那份写。
+    if hasattr(store, "core_min_games") and cloud.feature("core_min_games"):
+        least = store.core_min_games()
+
+        def enough(rows):
+            return [x for x in rows or [] if not (type(x.get("games")) is int and x["games"] < least)]
+    else:
+        def enough(rows):
+            return rows or []
+    band_core = enough(store.core_builds(hid) if hasattr(store, "core_builds") else None)
+    core = band_core or enough(b.get("core"))
+    # 1.3.1：官方资料写明这位英雄用前 5% 还是全体时总是标出来，不管玩家选没选分段（云控 core_band_label）
+    population = (store.core_population(hid) if not band_core and hasattr(store, "core_population")
+                  and cloud.feature("core_band_label") else None)
+    if not core:
+        core_band = None
+    elif population:
+        from .data.store import CORE_LABELS
+        core_band = CORE_LABELS[population]
+    else:
+        core_band = store.equipment_label(bool(band_core)) if hasattr(store, "equipment_label") else None
     builds = {
         "full": [{**x, "items": [item(i) for i in x["items"]]} for x in by_win(b.get("full", []))],
         "core": [{**x, "items": [item(i) for i in x["items"]]} for x in core],

@@ -14,9 +14,6 @@
 ## 下载
 
 - 官网：[aramhex.com](https://aramhex.com)
-- GitHub：[Releases](https://github.com/czgreat/aramhex/releases)
-  - `AramHex-Setup-<版本>.exe`：安装版，可以在软件里一键更新
-  - `AramHex-Portable-<版本>.zip`：便携版，解压就能用
 
 游戏要设成**无边框**或**窗口化**。Windows 提示「已保护你的电脑」时，点「更多信息」→「仍要运行」。
 

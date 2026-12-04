@@ -8,6 +8,13 @@ from test_ocr_stability import setup_detector
 from test_reroll_continuity import change_columns
 
 
+@pytest.fixture(autouse=True)
+def _all_columns(monkeypatch):
+    """识别替身按调用顺序给结果：关掉 1.3.1 的空闲先读一列（另有用例）。"""
+    from lolhex import cloud
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"strip_probe": False}}))
+
+
 def group_detector(monkeypatch):
     det, ocr, clock, rect, strip = setup_detector(monkeypatch)
     det.matcher = NameMatcher({str(i): n for i, n in enumerate(["甲甲", "乙乙", "丙丙", "丁丁", "戊戊", "己己"])})

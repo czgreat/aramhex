@@ -8,6 +8,8 @@ from lolhex.ui import buildview
 
 
 def test_panel_preserves_all_server_build_rows_and_order(store, monkeypatch):
+    from lolhex import cloud  # 这里测顺序不变；1.3.1 起局数不到门槛的三件套不显示，另见 test_equipment_bands
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"core_min_games": False}}))
     data = deepcopy(store.official_hero("17", allow_network=False))
     combinations = [
         {"items": ["4645", "3135", "3089"], "win": .4, "games": 1, "pick": .00001, "ordered": True},

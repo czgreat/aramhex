@@ -9,7 +9,11 @@
 | low_match_reads | 3 | 1–10，严格整数 | 连续低命中的新 OCR 批次数达到阈值后，清掉内部稳定卡组 |
 | active_hold_s | 5.0 | 0–30 秒 | 三选一关掉后保持快扫的时长，0 表示不额外保持 |
 | idle_ocr_guard | false | 仅布尔 | 试用空闲像素检查，缺少标题信号时跳过部分OCR，周期复查；设置页没有开关，读设置时改回 false，只能云控打开 |
-| fallback_first_s | 5.0 | 3–900 秒 | 1.1.7：这局还没认出过第一次海克斯选择时，整块兜底扫描的间隔；取 fallback_scan_s 和它的较小值，写 30 以上退回 1.1.6 |
+| fallback_first_s | 5.0 | 3–600 秒 | 1.1.7：这局还没认出过第一次海克斯选择时，整块兜底扫描的间隔；取 fallback_scan_s 和它的较小值，写 30 以上退回 1.1.6 |
+| fallback_late_after_s | 300 | 60–3600 秒 | 1.3.1：进对局这么久还没认出过三选一，整块兜底改按 fallback_late_s |
+| fallback_late_s | 30 | 3–900 秒 | 1.3.1：上一项之后的兜底间隔（不会比 fallback_first_s 更快）；写成和 fallback_first_s 一样退回 1.3.0 |
+| fallback_known_after_s | 300 | 30–3600 秒 | 1.3.1：云控 `features.known_no_fallback` 开着、本机位置都认出过时，这局最多这么久不兜底整块扫描，之后按 fallback_late_s 扫（存的位置失效时靠它兜底）。以前用的是 fallback_late_after_s |
+| fallback_known_s | 15 | 3–900 秒 | 只在云控 `features.known_no_fallback=false` 时用。1.3.1：这局还没认出过、但本机这个窗口大小三张和四张的位置都认出过时，兜底间隔至少这么多；写成和 fallback_first_s 一样退回 1.3.0 |
 | garbled_rescan_s | 3.0 | 1–600 秒 | 1.1.8：两次「读到半截名字」整块重扫之间至少隔几秒 |
 | garbled_rescan_max | 10 | 0–100，严格整数 | 1.1.8：每局因半截名字整块重扫最多几次；0 = 不重扫（1.1.6 的做法）。这局认出过海克斯后不再因此重扫 |
 | full_scan_gap_x | 4.0 | 0–20 | 1.1.8：兜底、半截名字的整块扫描之后，至少隔这次耗时 × 它才能再扫；0 = 不拉开（1.1.7 的做法） |

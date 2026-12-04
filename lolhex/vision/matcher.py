@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 
 from rapidfuzz import fuzz, process
+
+log = logging.getLogger(__name__)
 
 _PUNCT = re.compile(r"[\s·•・:：,，.。!！?？'\"“”‘’()（）\[\]【】<>《》\-—_~～|/\\]+")
 
@@ -26,9 +29,11 @@ SHORT_ASCII_MIN = 90.0
 
 class NameMatcher:
     def __init__(self, names: dict[str, str | list[str]], threshold: float = 72.0,
-                 min_margin: float = 0.0, *, trad: dict[str, str] | None = None, trad_skip: tuple[str, ...] = ()):
+                 min_margin: float = 0.0, *, trad: dict[str, str] | None = None, trad_skip: tuple[str, ...] = (),
+                 exact_aliases: dict[str, list[str]] | None = None):
         """names: {id: 显示名} 或 {id: [几种语言的名字]}；trad: 繁体字 → 简体字，只用在整词兜底上；
-        trad_skip: 整词兜底不认的写法（简中里是装备、英雄、召唤师技能的名字）。"""
+        trad_skip: 整词兜底不认的写法（简中里是装备、英雄、召唤师技能的名字）；
+        exact_aliases: {id: [OCR 读错的写法]}，和繁简统一一样只做整词兜底，不参与模糊评分（1.3.1，只在中文模式给）。"""
         self.threshold = threshold
         self.min_margin = min_margin
         self._ids: list[str] = []
@@ -49,13 +54,30 @@ class NameMatcher:
         skip = {normalize(n).translate(self._trad) for n in trad_skip}
         self._folded = ({k: next(iter(ids)) for k, ids in owners.items() if len(ids) == 1 and len(k) >= 2 and k not in skip}
                         if trad else {})
+        # 整词别名：不能是现有名字或名字的一段（否则会吃掉半截读法），几个 ID 抢同一个写法时都不收
+        claims: dict[str, set[str]] = {}
+        known = set(self._ids)
+        for aid, aliases in (exact_aliases or {}).items():
+            for alias in aliases if aid in known else ():
+                k = normalize(alias).translate(self._trad)
+                if len(k) >= 2 and k not in owners and k not in skip and not any(k in name for name in owners):
+                    claims.setdefault(k, set()).add(aid)
+        self._folded.update({k: next(iter(ids)) for k, ids in claims.items() if len(ids) == 1})
+        # 去掉标点后同名、一张带感叹号一张不带的（国服「罪恶快感」1322 和「罪恶快感！」3004）
+        self._bang_pair = {k for k in owners
+                           if len({b for kk, b in zip(self._keys, self._bangs) if kk == k}) == 2}
 
     def __len__(self) -> int:
         return len(self._keys)
 
     def match(self, text: str) -> tuple[str | None, float]:
         q = normalize(text)
-        aid, score = self._match_name(q, text)
+        try:
+            aid, score = self._match_name(q, text)
+        except (TypeError, ValueError, IndexError) as e:
+            # 1.3.0 实录：rapidfuzz 纯 Python 实现在 Indel 里算出 None，抛 TypeError。按没认出处理，每种只记一次
+            _log_failure(e)
+            return None, 0.0
         # 原来认不出时，繁简统一后整个名字一字不差才认。不放进模糊评分：那样商店里的装备名会被认成海克斯；
         # 也不改已有的匹配结果和 exact()
         if aid is None and self._folded and (hit := self._folded.get(q.translate(self._trad))):
@@ -93,6 +115,10 @@ class NameMatcher:
                 if score - other_score < self.min_margin:
                     return None, float(score)
                 break
+        if self._keys[pos] in self._bang_pair and not _has_bang(text) and _feature("bang_strict"):
+            # 模糊命中这一对、没读到感叹号：可能是漏读了感叹号，也可能是另一张，不猜（1.3.1，参考 #157）。
+            # 一字不差的「罪恶快感」在上面已经按普通版返回
+            return None, float(score)
         return self._pick(pos, text), float(score)
 
     def exact(self, text: str) -> str | None:
@@ -113,3 +139,28 @@ class NameMatcher:
 
 def _has_bang(s: str) -> bool:
     return "!" in unicodedata.normalize("NFKC", s or "")
+
+
+def _feature(name: str) -> bool:
+    """云控开关；匹配器也给英雄名用，云控读不到时按开。"""
+    try:
+        from .. import cloud
+        return cloud.feature(name)
+    except Exception:
+        return True
+
+
+_failures: set[str] = set()
+
+
+def _log_failure(e: Exception) -> None:
+    key = f"{type(e).__name__}: {e}"[:200]
+    if key not in _failures:
+        _failures.add(key)
+        log.warning("名字匹配出错，按没认出处理（rapidfuzz %s）：%s", implementation(), key)
+
+
+def implementation() -> str:
+    """rapidfuzz 实际用的实现：cpp（C++ 扩展）或 python（纯 Python，慢很多）。"""
+    mod = getattr(fuzz.ratio, "__module__", "") or ""
+    return "python" if mod.endswith("_py") else "cpp" if "cpp" in mod else mod or "unknown"

@@ -49,6 +49,8 @@ BUTTON_REVEAL_SECONDS = 1.5
 # 1.1.7：游戏内按钮由 40 放大到 48（逻辑像素）；按需模式的感应范围在按钮外再留 24（原 8），更容易找到
 GAME_BUTTON = 48
 REVEAL_PAD = 24
+# 1.3.1：客户端被别的程序盖住多久才藏浮窗（提示框、右键菜单一闪而过时不跟着闪）
+COVER_HIDE_DELAY_S = 0.5
 # 1.1.7：对局里第一次海克斯选择结束之前，按钮一直显示，让玩家知道它在哪；选完 FIRST_OFFER_HIDE_SECONDS 秒后
 # 按钮连同详情直接隐藏，之后鼠标移到原位置附近再出现。没认出英雄时详情一直开着提示手动选，不受这条影响。
 # 中途才打开助手、等不到第一次选择时，进对局 PIN_MAX_SECONDS 秒后也不再固定显示（读条也算在对局里）。
@@ -402,7 +404,7 @@ class BadgeLayer(_Layer):
 
     @staticmethod
     def _item_hint_stat(row, hint, show_win):
-        """装备右侧那段数字：默认只有相对英雄基准的加减，其余字段由数据决定。"""
+        """装备右侧那段数字：默认只有相对英雄基准的加减，其余字段由数据决定；局数一律不显示。"""
         parts = ["样本偏少"] if row.get("low_sample") else []
         if show_win and row.get("win") is not None:
             if hint.get("show_rate", True) is True:
@@ -411,8 +413,7 @@ class BadgeLayer(_Layer):
                 parts.append(f"{round(row['delta'], 1) or 0.0:+.1f}")  # or 0.0：避免显示 -0.0
         if hint.get("show_pick_rate") is True and row.get("pick") is not None:
             parts.append(f"选取 {'<1%' if row['pick'] < 0.01 else f'{row['pick'] * 100:.0f}%'}")
-        if hint.get("show_sample_size") is True and row.get("games"):
-            parts.append(f"{row['games']:,}局")
+        # 1.3.1：不显示具体局数（用户 12-02），数据里的 show_sample_size 不再管用
         return " · ".join(parts)
 
     def _item_hint_rect(self, hint, cx, y0, yc, badge, badge_below, show_win=True):
@@ -428,7 +429,7 @@ class BadgeLayer(_Layer):
         widest = max(fm.horizontalAdvance(hint_title(hint)), *(
             HINT_ICON + 6 + fm.horizontalAdvance(self._item_hint_label(row)) + 12 + fm.horizontalAdvance(self._item_hint_stat(row, hint, show_win))
             for row in rows))
-        width = min(badge.width(), widest + 2 * HINT_PAD)
+        width = min(badge.width(), widest + 4 + 2 * HINT_PAD)  # +4：名字和数字各多留 2 像素，免得正好等宽被省略
         height = HINT_HEAD_H + HINT_ROW_H * len(rows) + 4
         top = int(y0 - 4 - height) if badge_below else max(title_bottom, bottom - height)
         return QRect(int(cx - width / 2), top, width, height)
@@ -456,7 +457,8 @@ class BadgeLayer(_Layer):
             text_x = x + size + 6
             text_w = x + width - text_x
             stat = self._item_hint_stat(row, hint, show_win)
-            stat_w = min(fm.horizontalAdvance(stat), text_w)
+            # 多留 2 像素：Qt 量出的宽度和省略用的宽度正好相等时也会省略成「胜率 55.…」（字宽带小数时，如 125% 缩放）
+            stat_w = min(fm.horizontalAdvance(stat) + 2, text_w) if stat else 0
             p.setPen(QColor(240, 240, 245))
             name_w = max(0, text_w - stat_w - 12)
             p.drawText(QRect(text_x, y + 2, name_w, 18), Qt.AlignLeft,
@@ -563,17 +565,17 @@ class ChampSelectLayer(_Layer):
                 big.setBold(True)
                 small = QFont("Microsoft YaHei UI")
                 small.setPixelSize(max(9, int(px * 0.85)))
-                win = s.get("win")
-                win_txt = _pct(win) if self.show_win else ""
+                rate = s.get("win")  # 别叫 win：会把模块 win 变成局部变量，上面 cs 为空时 win.set_drawn 就会出错
+                win_txt = _pct(rate) if self.show_win else ""
                 grade = s.get("grade") or ""
                 if kind == "bench":
                     color = QColor(95, 211, 141) if s in better else QColor(215, 218, 226)
                     r = QRect(int(x0 - 4), int(y1 + 2), int(pw + 8), int(px * 1.45))
                 elif kind == "cards":  # 卡片正下方
-                    color = win_color(win)
+                    color = win_color(rate)
                     r = QRect(int(x0 + pw * 0.07), int(y1 + 6), int(pw * 0.86), int(px * 3.0))
                 else:
-                    color = win_color(win)
+                    color = win_color(rate)
                     r = QRect(int(x1 + pw * 1.9), int((y0 + y1) / 2 - px * 1.5), int(pw * 1.2), int(px * 3.0))
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(10, 12, 16, 225))
@@ -1018,6 +1020,16 @@ class ControlPanel(QWidget):
             self._reveal_until = now + BUTTON_REVEAL_SECONDS
         return now < self._reveal_until
 
+    def anchor(self, rect, in_client: bool = False) -> tuple[int, int]:
+        """图标中心该在的位置（物理像素），和 place 摆的一样；浮窗藏着时也能算。"""
+        badge = client_badge(rect) if in_client and self.corner == "top-right" else None
+        if badge:
+            return badge[0], badge[1]
+        k = self.devicePixelRatioF() or 1.0
+        size = round(GAME_BUTTON * k)
+        x, y = self._game_position(rect, size, k)
+        return x + size // 2, y + size // 2
+
     def place(self, rect, in_client: bool = False) -> None:
         """rect：游戏或客户端窗口（物理像素）。在客户端（大厅、选英雄）且浮窗在右上角时，
         图标放在头像右边「在线」那一行、铃铛左边，大小跟着客户端窗口走；进游戏后和以前一样贴在右上角。"""
@@ -1288,6 +1300,12 @@ class Overlay:
             notify = getattr(self, "notify", None)
             if notify:
                 notify("游戏可能是全屏模式，无法识别。请在游戏内设置-窗口模式中选择无边框/窗口。")
+        if (snap.get("vision", {}).get("failing") and not getattr(self, "_failing_warned", False)
+                and cloud.feature("vision_fail_notice")):
+            self._failing_warned = True  # 每次打开软件最多提醒一次；日志里有每次出错的原因
+            notify = getattr(self, "notify", None)
+            if notify:
+                notify("识别反复出错，正在自动重试。如果一直认不出海克斯，请退出助手再打开。")
         game = win.find_game_window()
         grect = win.client_rect(game) if game else None
         game_foreground = bool(grect and win.is_foreground(game))
@@ -1322,6 +1340,11 @@ class Overlay:
             self.panel.hide()
             return
         on_demand = snap.get("settings", {}).get("overlay_on_demand", False) is True
+        # 1.3.1：客户端（大厅、选英雄）、常驻按钮时的游戏被别的程序盖住，藏起浮窗；按需模式的游戏下面照旧按前台藏
+        if grect is None and self._covered(client, crect, in_client=True) or (
+                grect is not None and not on_demand and self._covered(game, grect, in_client=False)):
+            self.panel.hide()
+            return
         if on_demand and grect and snap.get("phase") == "ingame":
             if not self.panel.isVisible():
                 # 隐藏时也跟随目标显示器，让 Qt 收到 DPI 变化；不先 show，免得每轮闪一下。
@@ -1336,6 +1359,36 @@ class Overlay:
             log.debug("浮窗：显示（%s）", "游戏" if grect else "客户端")
             self.panel.show()
         self.panel.place(rect, in_client=grect is None)
+
+
+    def _covered(self, target: int, rect, in_client: bool) -> bool:
+        """1.3.1：客户端（大厅、排队、选英雄）或常驻按钮时的游戏没在前台，浮窗图标那一点又被别的程序盖住
+        （切去看视频），藏起浮窗。只是没在前台、图标那里还露着（另一块屏幕、旁边的小窗口）照常显示；最小化以前就藏。
+        盖住超过 COVER_HIDE_DELAY_S 才藏，露出来马上显示。云控 features.panel_hide_covered=false 退回 1.3.0"""
+        # 1.3.1：换了目标（客户端 ↔ 游戏、客户端重开换了窗口）重新计时，不沿用上一个窗口被盖住的时间
+        key = (target, in_client)
+        if getattr(self, "_covered_key", None) != key:
+            self._covered_key = key
+            self._covered_since, self._covered_logged = None, False
+        since = getattr(self, "_covered_since", None)
+        cover = 0
+        if cloud.feature("panel_hide_covered") and not win.is_foreground(target) and not self.panel.owns_foreground():
+            x, y = self.panel.anchor(rect, in_client=in_client)
+            cover = win.covered_by(target, x, y)
+        if not cover:
+            if since is not None and getattr(self, "_covered_logged", False):
+                log.info("浮窗：%s露出来了，显示", "客户端" if in_client else "游戏")
+            self._covered_since, self._covered_logged = None, False
+            return False
+        now = time.monotonic()
+        if since is None:
+            self._covered_since = since = now
+        if now - since < COVER_HIDE_DELAY_S:
+            return False
+        if not getattr(self, "_covered_logged", False):
+            self._covered_logged = True
+            log.info("浮窗：%s被别的程序盖住（%s），隐藏", "客户端" if in_client else "游戏", win.describe(cover))
+        return True
 
 
 SINGLE_INSTANCE = "aramhex-single-instance"

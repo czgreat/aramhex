@@ -67,7 +67,9 @@ def test_trad_fallback_changes_no_existing_result(tmp_path, no_network, monkeypa
     for text in texts:
         if (hit := before.match(text))[0]:
             assert now.match(text) == hit, text
-    assert i18n._table()["trad"] and before._folded == {}
+    from lolhex.engine import exact_aliases
+    # 没有繁简表时只剩 1.3.1 的整词别名
+    assert i18n._table()["trad"] and set(before._folded.values()) <= set(exact_aliases())
 
 
 def test_items_heroes_and_spells_are_not_read_as_augments_by_trad_fallback(tmp_path, no_network, monkeypatch):

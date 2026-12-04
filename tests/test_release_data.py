@@ -20,7 +20,8 @@ def foreign(tmp_path):
     full = dict.fromkeys(check.FOREIGN_LANGS, '名字')
 
     def write(i18n=None, static=None):
-        table = {'ddragon': '16.23.1', 'pools': {'kiwi': ['1'], 'kiwi_jade': ['2']}, 'augments': {'1': full, '2': full}}
+        table = {'ddragon': '16.23.1', 'pools': {'kiwi': ['1'], 'kiwi_jade': ['2']}, 'augments': {'1': full, '2': full},
+                 'shards': {lang: ['碎片名'] for lang in check.FOREIGN_LANGS}}
         (tmp_path / 'i18n.json').write_text(json.dumps({**table, **(i18n or {})}), encoding='utf-8')
         (tmp_path / 'static_bundled.json').write_text(json.dumps(
             {'patch': '16.23', 'augments': {'1': {'name': '甲', 'modes': ['KIWI']}}, **(static or {})}), encoding='utf-8')
@@ -36,6 +37,8 @@ def test_foreign_names_gate(foreign):
     assert foreign(i18n={'ddragon': None})
     assert foreign(i18n={'pools': {'kiwi': ['1']}}) == ['外服名字表缺模式 kiwi_jade']   # 经典海斗漏了
     assert 'zh_TW' in foreign(i18n={'augments': {'1': foreign.full, '2': {k: v for k, v in foreign.full.items() if k != 'zh_TW'}}})[0]
+    no_ja = {lang: ['碎片名'] for lang in check.FOREIGN_LANGS if lang != 'ja_JP'}
+    assert foreign(i18n={'shards': no_ja}) == ['外服名字表缺 ja_JP 的属性碎片名（标题条认不出碎片界面）']
     new = {'augments': {'9': {'name': '新海克斯', 'modes': ['KIWI_JADE']}}}
     assert '新海克斯' in foreign(static=new)[0]                                       # 腾讯新增、名字表还没有
     new['augments']['9']['source'] = 'cdragon'                                      # 没在任何模式里的旧海克斯不管

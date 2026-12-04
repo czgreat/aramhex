@@ -8,7 +8,7 @@ lolhex/
   engine.py            调度：窗口状态、选人识别、三选一识别、推荐
   config.py            配置文件和目录（安装版 %APPDATA%\AramHex，便携版 程序目录\userdata）
   update.py            程序更新：先查官网 aramhex.com/u/latest.json，连不上再查 GitHub Releases（1.1.7 起不再查 jsDelivr）
-  patch.py             增量更新：只下载变了的文件（云控备用地址、官网 /u/<版本>/，再 GitHub 的 updates-v<版本>；1.1.7 起不再用 jsDelivr），退出后替换，失败还原
+  patch.py             增量更新：只下载变了的文件（1.3.1 起官网 /u/<版本>/ 优先，再云控备用地址、GitHub 的 updates-v<版本>；1.1.7 起不再用 jsDelivr），退出后替换，失败还原
   recommend.py         三选一评分
   panel.py             单英雄面板（胜率、出装、加点、海克斯表）
   i18n.py              外服：按游戏语言认海克斯名、英雄名、选人界面的字（名字表 data/i18n.json）
@@ -108,11 +108,32 @@ pwsh -NoProfile -File packaging\package.ps1 -Dist <正式程序目录> -Version 
 | `logs.verbose` | `[]` | `["<匿名编号>:<单号>"]`：这台电脑临时记详细日志（DEBUG，不截图），每个单号最多 24 小时；之后用 `logs.request` 点名上传 |
 | `features.title_priority` | `true` | 整块扫描先读标题；`false` 退回 1.1.1 全部认字 |
 | `features.same_name_once` | `true` | 同一行同名海克斯只算一张 |
+| `features.row_geometry` | `true` | 1.3.1 整块扫描在同一排里按卡距挑出一组卡（三张、四张等距，缺一张时间距成倍）；`false` 退回 1.3.0 按分数取前几张 |
 | `features.overlay_fit` | `true` | 分数缩放时浮层收回多出的 1 像素、不反复重摆 |
 | `features.cards_drop_early` | `true` | 选完英雄卡马上撤掉卡下胜率 |
 | `features.crash_log` | `true` | 闪退时记调用栈，下次启动写进日志；`false` 不开，下次启动生效。文件超过 1 MB 这次运行就不再记录 |
 | `features.companion_last_fg` | `true` | 客户端被别的程序盖着时点浮窗，选人标注跟着隐藏；`false` 退回点浮窗一律按客户端在前台算 |
 | `features.count_switch` | `true` | 1.2.0 三张、四张之间切换的新做法（见 recognition-settings.md）；`false` 退回 1.1.9 |
+| `features.bang_strict` | `true` | 1.3.1「罪恶快感」一对模糊命中没读到感叹号时不认；`false` 退回 1.3.0（默认普通版）。整词别名用同 ID 的 `augments.aliases` 撤回 |
+| `features.known_no_fallback` | `true` | 1.3.1 本机这个窗口大小三张、四张的位置都认出过时，这局认出之前也不定时兜底整块扫描（换到没认出过的窗口大小、半截名字、点重新识别照旧扫；进对局超过 `fallback_late_after_s` 按 `fallback_late_s` 扫；上一局这样没认出，下一局照常兜底，认出后再停）；`false` 退回按 `fallback_known_s` 放慢 |
+| `features.size_memory` | `true` | 1.3.1 `calibration.json` 多存一种窗口大小的位置（`previous`），换回来直接用（中途经过没认出过的大小不会把它顶掉）；`false` 退回 1.3.0：换了大小就重新找位置 |
+| `features.official_first` | `true` | 1.3.1 增量更新官网优先（见 patch.py）；`false` 退回 1.3.0：云控备用线路在前，测速只按速度排 |
+| `features.panel_hide_covered` | `true` | 1.3.1 大厅、排队、选英雄时的客户端，或常驻按钮时的游戏，没在前台、浮窗图标那一点被别的程序盖住（切去看视频）超过 0.5 秒就藏浮窗，露出来马上显示；只看那一点，露在另一块屏幕上照常显示；`false` 退回 1.3.0：窗口没最小化就一直显示 |
+| `features.overlay_pin_option` | `true` | 1.3.1 设置页「对局中一直显示浮窗按钮」（`overlay_pinned`，默认不勾；勾上前弹窗提示可能锁帧、掉帧）；`false` 退回 1.3.0：不显示这一项，勾过的也按需显示，玩家的选择留在设置文件里 |
+| `features.late_unconfirmed` | `true` | 1.3.1 位置还没确认（新装、重新校准过、换到没认出过的大小）时，进对局 `fallback_late_after_s`（300）秒还没认出三选一，兜底整块扫描也放慢到 `fallback_late_s`（30）秒；`false` 退回 1.3.0：一直按 `bootstrap_interval_s` |
+| `features.strip_probe` | `true` | 1.3.1 对局里没有三选一时，标题条先读一列（每轮换一列，定位和张数对不上时边上那列也会轮到），这列一个字都没读到就不读其余几列；`false` 退回 1.3.0：每次读满 |
+| `features.full_scan_narrow` | `true` | 1.3.1 整块扫描只看 0.25–0.60 窗口高度（标题在 0.39–0.43；本机校准过的位置上下各留 0.05），检测时字的放大倍数和原来一样；`false` 退回 1.3.0：看 0.10–0.85 |
+| `features.small_detect` | `true` | 1.3.1 选英雄卡称号条整条文字检测不放大，按原尺寸（以前 RapidOCR 把约 90 像素高的条放大到 736），画面不变时 1 秒最多一次；启动预热的样图不放大；`false` 退回 1.3.0 |
+| `features.lobby_cache` | `true` | 1.3.1 选人界面判断里，小块画面连着三次几乎一模一样（逐像素差 99 分位 < 2）时，没认出的结果也复用，最多 2 秒重认一次；`false` 退回 1.3.0：没认出的每轮都重认 |
+| `features.vision_fail_notice` | `true` | 1.3.1 识别线程 10 分钟内整轮出错重来 3 次，托盘提醒一次「识别反复出错」（每次运行最多一次）；`false` 只记日志 |
+| `features.shard_skip` | `true` | 1.3.1 标题条读到属性碎片界面（两列以上「…碎片」）时不算半截名字、几秒内不兜底整块扫描；`false` 退回 1.3.0 |
+| `features.shard_near` | `true` | 1.3.1 碎片名认错一两个字、长名字两头被截掉也算碎片（要比任何海克斯名都像）；`false` 只认原样的名字 |
+| `features.core_min_games` | `true` | 1.3.1 核心三件局数不到门槛（官方资料 `core_release.minimum_games`，没写按 1000）的路线不显示；前 5% 的一条不剩时退回全体；`false` 照数据全显示 |
+| `features.core_band_label` | `true` | 1.3.1 官方资料写明这位英雄的核心三件用前 5% 还是全体时总是标出来；`false` 退回只在选了分段时标 |
+| `features.destiny_multi` | `true` | 1.3.1 命运之武器同一流派可以显示多件（按装备去重，最多三行）；`false` 退回每个流派一行 |
+| `features.destiny_hide_style` | `true` | 1.3.1 命运之武器不写流派（AD/AP/坦克…），数据给几件列几件；`false` 恢复写流派 |
+
+兜底整块扫描完全退回 1.3.0：除了把 `features.known_no_fallback`、`features.late_unconfirmed` 写成 `false`，还要用 settings 规则把 `fallback_known_s`、`fallback_late_s` 写成和 `fallback_first_s` 一样（默认 5）。只关开关的话，位置认出过的电脑仍按 `fallback_known_s`（15 秒）扫，进对局 5 分钟后仍放慢到 `fallback_late_s`（30 秒）。
 
 `features` 是应急开关：对所有认识它的版本（1.1.2 起）一起生效，不能按比例分批；新做法出问题时先关掉，修好发版后再开。
 

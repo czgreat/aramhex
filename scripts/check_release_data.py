@@ -94,6 +94,8 @@ def foreign_problems(data: Path = DATA) -> list[str]:
         if missing:
             label = (static['augments'].get(aid) or names.get(aid) or {})
             found.append(f"海克斯 {aid}（{label.get('name') or label.get('zh_CN') or '?'}）外服名字缺 {'、'.join(missing)}")
+    shards = table.get('shards') or {}
+    found += [f'外服名字表缺 {lang} 的属性碎片名（标题条认不出碎片界面）' for lang in FOREIGN_LANGS if not shards.get(lang)]
     hero_names = table.get('heroes') or {}
     for hid, hero in (static.get('heroes') or {}).items():
         translations = hero_names.get(hid)

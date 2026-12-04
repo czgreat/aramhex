@@ -33,22 +33,38 @@ log = logging.getLogger(__name__)
 # 不低于 scan_interval_ms，不超过 AUTO_IDLE_MAX_MS。出现海克斯后照旧按 scan_interval_ms 快扫。
 # 9800X3D 实测每次约 51 毫秒 → 约 0.3 秒，和以前一样；慢 3 倍的电脑约 0.75 秒。
 AUTO_IDLE_MAX_MS = 1200
+# 选英雄卡称号条整条文字检测的放大倍数上限（RapidOCR 默认把短边放大到 736，约 90 像素高的条要放大八倍）。
+# RapidOCR 检测前会先给小图四周补边，补完的短边已经超过这个上限，所以实际按原尺寸检测。
+# 1.3.1 复核：以前写 2.0，实测 720p–1440p 也都没放大，各语言称号条照样认得出，改成 1.0 让写的和做的一致
+SMALL_DETECT_UPSCALE = 1.0
 PRIORITY_CN = {"normal": "正常", "below_normal": "低于正常", "lowest": "最低一档"}
 
 
-_AUG_ALIASES: dict[str, list[str]] | None = None
+_AUG_ALIASES: dict[str, dict[str, list[str]]] | None = None
 
 
-def augment_aliases() -> dict[str, list[str]]:
-    """{海克斯 ID: [OCR 常读错的写法]}，随安装包带（lolhex/data/augment_aliases.json）。"""
+def _bundled_aliases(kind: str) -> dict[str, list[str]]:
+    """augment_aliases.json 里的一类：aliases（普通别名）或 exact_only（只做整词兜底，1.3.1）。"""
     global _AUG_ALIASES
     if _AUG_ALIASES is None:
         try:
             d = json.loads(Path(__file__).with_name("data").joinpath("augment_aliases.json").read_text(encoding="utf-8"))
-            _AUG_ALIASES = {str(k): [str(x) for x in v] for k, v in d["aliases"].items() if isinstance(v, list)}
-        except (OSError, ValueError, KeyError, AttributeError):
+            _AUG_ALIASES = {k: {str(a): [str(x) for x in v] for a, v in d[k].items() if isinstance(v, list)}
+                            for k in ("aliases", "exact_only") if isinstance(d.get(k), dict)}
+        except (OSError, ValueError, AttributeError):
             _AUG_ALIASES = {}
-    return {**_AUG_ALIASES, **cloud.get()["augments"]["aliases"]}
+    return _AUG_ALIASES.get(kind, {})
+
+
+def augment_aliases() -> dict[str, list[str]]:
+    """{海克斯 ID: [OCR 常读错的写法]}，随安装包带（lolhex/data/augment_aliases.json）；同 ID 以云控为准。"""
+    return {**_bundled_aliases("aliases"), **cloud.get()["augments"]["aliases"]}
+
+
+def exact_aliases() -> dict[str, list[str]]:
+    """只做整词兜底的写法。云控对同一个 ID 下发了 aliases（空列表也算）就不用内置的，好撤回。"""
+    remote = cloud.get()["augments"]["aliases"]
+    return {aid: v for aid, v in _bundled_aliases("exact_only").items() if aid not in remote}
 
 
 def augment_matcher(store, settings) -> NameMatcher:
@@ -75,7 +91,16 @@ def augment_matcher(store, settings) -> NameMatcher:
             n = names[aid]
             names[aid] = (n if isinstance(n, list) else [n]) + extra
     return NameMatcher(names, settings.match_threshold, min_margin=6.0,
-                       trad=None if foreign else i18n.trad_chars(), trad_skip=i18n.trad_skip())
+                       trad=None if foreign else i18n.trad_chars(), trad_skip=i18n.trad_skip(),
+                       exact_aliases=None if foreign else exact_aliases())
+
+
+_MEMORY_TEXT = ("bad allocation", "bad_alloc", "unable to allocate", "failed to allocate", "out of memory")
+
+
+def _is_memory_error(e: BaseException) -> bool:
+    """内存不够：Python 的 MemoryError（numpy 分配失败也是），或 ONNX Runtime 报的分配失败。"""
+    return isinstance(e, MemoryError) or any(t in str(e).lower() for t in _MEMORY_TEXT)
 
 
 def pick_my_hero(found: list[tuple[str, float, int]]) -> tuple[str | None, list[str]]:
@@ -178,10 +203,16 @@ class Engine:
             s = copy.deepcopy(self.state)
         s["data"] = self.store.status()
         s["settings"] = {"show_winrate": self.settings.show_winrate, "badge_position": self.settings.badge_position,
-                         "overlay_on_demand": self.settings.overlay_on_demand}
+                         "overlay_on_demand": self.on_demand()}
         s["hero"] = self.store.heroes.get(s["hero_id"] or "")
         s["candidates"] = [self.store.heroes.get(h, {"id": h}) for h in s["hero_candidates"]]
         return s
+
+    def on_demand(self) -> bool:
+        """对局中按需显示浮窗按钮。玩家在设置页选了「一直显示」（1.3.1）就不按需；
+        云控 features.overlay_pin_option=false 时不看玩家的选择，回到 1.3.0（只看 overlay_on_demand）。"""
+        s = self.settings
+        return bool(s.overlay_on_demand) and not (s.overlay_pinned is True and cloud.feature("overlay_pin_option"))
 
     def _set(self, **kw) -> None:
         with self._lock:
@@ -308,7 +339,8 @@ class Engine:
             sample = np.full((64, 256, 3), 255, np.uint8)
             cv2.putText(sample, "LolHex 123", (8, 44), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 0), 2)
             OCR.get().recognize(sample)  # 首次推理最慢，识别和检测都先各跑一次
-            OCR.get().detect(sample)
+            # 1.3.1：样图不放大（以前按默认放大到 736x2944，预热要 1 秒多）；云控 small_detect=false 退回
+            OCR.get().detect(sample, 1.0 if cloud.feature("small_detect") else None)
         except Exception:
             log.exception("预热失败")
 
@@ -490,8 +522,13 @@ class Engine:
                                 lambda t: champselect.is_champ_select(img, ocr.recognize, memo, t))
         # 开局选卡时顶部预选栏被盖住、没有"可用"两个字，所以卡片按"选择你的英雄"单独判断，
         # 否则要等点完卡、回到正常选人界面才有标注
+        # 1.3.1：称号条整条检测不放大、画面不变时 1 秒最多一次（以前放大七八倍，每次约 1 秒）。
+        # 云控 features.small_detect=false 退回 1.3.0
+        small = cloud.feature("small_detect")
+        detect = (lambda band: ocr.detect(band, SMALL_DETECT_UPSCALE)) if small else ocr.detect
         cards = self._try_texts(i18n.ui_texts("pick", lang), lambda t: champselect.read_cards(
-            img, ocr.recognize, ocr.detect, self._hero_by_name, origin, memo, t))
+            img, ocr.recognize, detect, self._hero_by_name, origin, memo, t,
+            detect_gap=champselect.CARD_DETECT_GAP_S if small else 0.0))
         self._drop_gone_cards(cards)
         got = None
         if not in_cs and not cards and lang != "zh_CN" and self._icon_bank is not None:
@@ -615,16 +652,38 @@ class Engine:
         old = getattr(self, "_read_cpu_ms", None)
         self._read_cpu_ms = ms if old is None else old * 0.8 + ms * 0.2
 
-    def _fallback_every(self, confirmed: bool, proven: bool = False) -> float:
+    def _fallback_every(self, confirmed: bool, proven: bool = False, waited: float = 0.0, known: bool = False) -> float:
         """已校准时整块兜底扫描的间隔（秒）：还在用默认位置照常按 bootstrap 间隔扫；
         本机校准过按 fallback_scan_s（默认 30）；这局标题条已认出过三选一按 fallback_proven_s（默认 3600）。
         1.1.7：这局还没认出过时按 fallback_first_s（默认 5），四选一地图要靠整块扫描换成四张的布局。"""
         if not confirmed:
-            return self.settings.bootstrap_interval_s * self.settings.speed_factor
+            boot = self.settings.bootstrap_interval_s * self.settings.speed_factor
+            if waited >= getattr(self.settings, "fallback_late_after_s", Settings.fallback_late_after_s) and \
+                    cloud.feature("late_unconfirmed"):
+                # 1.3.1：位置还没确认（新装、重新校准过、换到没认出过的大小）又很久没认出（没有海克斯的模式等），
+                # 和确认过一样放慢到 fallback_late_s；云控 features.late_unconfirmed=false 退回一直按 bootstrap 间隔
+                return max(boot, float(getattr(self.settings, "fallback_late_s", Settings.fallback_late_s)))
+            return boot
         if proven:
             return float(max(self.settings.fallback_scan_s, self.settings.fallback_proven_s))
-        first = getattr(self.settings, "fallback_first_s", Settings.fallback_first_s)
-        return float(min(self.settings.fallback_scan_s, first))
+        first = float(min(self.settings.fallback_scan_s,
+                          getattr(self.settings, "fallback_first_s", Settings.fallback_first_s)))
+        if known and cloud.feature("known_no_fallback"):
+            # 1.3.1：三张、四张的位置本机都认出过，标题条两种都在读：这局认出之前不定时整块扫描。
+            # 换到没认出过的窗口大小、读到半截名字、点重新识别照旧整块扫描。存的位置万一失效（改了界面缩放等，
+            # 标题条读到的是空白、不是半截名字）：很久没认出按 fallback_late_s 扫；上一局这样没认出，
+            # 这一局 known 由调用方给 False，按原来的节奏兜底。云控关掉回到下面的放慢
+            # 多久不兜底单独可调（fallback_known_after_s，默认 300 和以前一样），线上发现位置失效的局多时调短
+            if waited >= getattr(self.settings, "fallback_known_after_s", Settings.fallback_known_after_s):
+                return max(first, float(getattr(self.settings, "fallback_late_s", Settings.fallback_late_s)))
+            return float(max(self.settings.fallback_scan_s, self.settings.fallback_proven_s))
+        if known:
+            # 1.3.1：三张、四张的位置本机都认出过，标题条两种都在读：盲扫放慢
+            first = max(first, float(getattr(self.settings, "fallback_known_s", Settings.fallback_known_s)))
+        if waited >= getattr(self.settings, "fallback_late_after_s", Settings.fallback_late_after_s):
+            # 1.3.1：进对局很久还没认出过：放慢（不会比原来更快）
+            return max(first, float(getattr(self.settings, "fallback_late_s", Settings.fallback_late_s)))
+        return first
 
     def _sync_vision_thread(self) -> None:
         """识别线程的优先级、效率模式按设置来（云控可改，启动后才取到云控也跟着变）；变了才重设、记日志。"""
@@ -663,6 +722,29 @@ class Engine:
         end = time.monotonic()
         return end + (end - started) * getattr(self.settings, "full_scan_gap_x", Settings.full_scan_gap_x)
 
+    MEMORY_BACKOFF_S = (2.0, 5.0, 10.0, 30.0)  # 连续内存不够时识别线程歇这么久（逐次加长）
+    # 1.3.1：识别线程整轮出错、重新开始，这么多分钟里到了这么多次就提醒玩家一次（以前只记日志，玩家只看到认不出）
+    VISION_RESTART_WINDOW_S = 600.0
+    VISION_RESTART_NOTICE = 3
+
+    def _vision_error(self, e: Exception) -> float:
+        """识别异常：同一种这局只在第一次记调用栈，之后计数，局末写一行。内存不够时返回要歇的秒数。"""
+        key = f"{type(e).__name__}: {e}"[:160]
+        seen = self._vision_errors = getattr(self, "_vision_errors", None) or {}
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] == 1:
+            log.error("识别异常", exc_info=e)
+        if not _is_memory_error(e):
+            return 0.0
+        streak = self._mem_streak = getattr(self, "_mem_streak", 0) + 1
+        return self.MEMORY_BACKOFF_S[min(streak, len(self.MEMORY_BACKOFF_S)) - 1]
+
+    def _log_vision_errors(self) -> None:
+        seen = getattr(self, "_vision_errors", None)
+        if seen:
+            log.info("这局识别异常：%s", "；".join(f"{k} {n} 次" for k, n in seen.items()))
+        self._vision_errors, self._mem_streak = {}, 0
+
     def _log_full_scans(self) -> None:
         """局末：这局整块扫描按原因的次数和耗时、半截名字没重扫的原因，和当时的识别节奏设置（核对云控用）。"""
         stats = getattr(self, "_full_stats", None) or {}
@@ -671,19 +753,49 @@ class Engine:
             return
         s = self.settings
         log.info("这局整块扫描：%s；半截名字没重扫：%s；设置：半截名字重扫间隔 %g 秒、每局最多 %d 次，整块间隔≥耗时×%g，"
-                 "未认出时兜底 %g 秒，空闲间隔=认字CPU×%g，优先级%s，效率模式%s",
+                 "这局最后的兜底间隔 %s，空闲间隔=认字CPU×%g，优先级%s，效率模式%s",
                  "，".join(f"{r} {n} 次共 {t:.1f} 秒" for r, (n, t) in stats.items()) or "无",
                  "，".join(f"{k} {n} 次" for k, n in skipped.items()) or "无",
                  getattr(s, "garbled_rescan_s", Settings.garbled_rescan_s),
                  getattr(s, "garbled_rescan_max", Settings.garbled_rescan_max),
                  getattr(s, "full_scan_gap_x", Settings.full_scan_gap_x),
-                 self._fallback_every(True), getattr(s, "auto_idle_factor", Settings.auto_idle_factor),
+                 (f"{self._fallback_last:g} 秒" if getattr(self, "_fallback_last", None) is not None else "无"),
+                 getattr(s, "auto_idle_factor", Settings.auto_idle_factor),
                  PRIORITY_CN.get(getattr(s, "vision_priority", ""), "?"),
                  "开" if getattr(s, "vision_eco", False) is True
                  else "关（不让系统降频）" if getattr(s, "vision_no_throttle", False) is True else "关")
         self._full_stats, self._garbled_skipped = {}, {}
+        self._fallback_last = None
 
     def _vision_loop(self) -> None:
+        """识别线程。1.3.1：循环里任何地方出错都不让线程退出（以前 try 外面的一段出错，比如换窗口大小时写不进
+        calibration.json，识别线程就此结束、这次运行不再识别，日志里也没有）：记日志、歇一下、重新开始，
+        这局的进度（认出过没有等）从头算。"""
+        while not self._stop.is_set():
+            try:
+                self._vision_run()
+                return
+            except Exception as e:
+                backoff = self._vision_error(e)  # 同一种错这局只记一次调用栈，局末汇总次数
+                self._note_vision_restart()
+                self._stop.wait(max(backoff, 1.0))
+
+    def _note_vision_restart(self) -> None:
+        """识别线程又一次整轮出错重来。短时间里反复出错时在状态里标出来，浮窗据此提醒玩家（每次运行一次）。
+        云控 features.vision_fail_notice=false 只记日志、不提醒（退回 1.3.1 之前）。"""
+        now = time.monotonic()
+        recent = [t for t in getattr(self, "_vision_restarts", []) if now - t < self.VISION_RESTART_WINDOW_S]
+        self._vision_restarts = recent + [now]
+        state, lock = getattr(self, "state", None), getattr(self, "_lock", None)
+        if len(self._vision_restarts) < self.VISION_RESTART_NOTICE or state is None or lock is None:
+            return
+        with lock:
+            if state["vision"].get("failing"):
+                return
+            state["vision"]["failing"] = True
+        log.warning("识别线程 %d 分钟内出错重来 %d 次", int(self.VISION_RESTART_WINDOW_S // 60), len(self._vision_restarts))
+
+    def _vision_run(self) -> None:
         from .vision import capture
         from .vision.detector import AugmentDetector
 
@@ -702,9 +814,21 @@ class Engine:
         verify_layout = False  # 这局标题条第一次认出后，整块核对一次是三张还是四张
         garbled_n = 0  # 这局因读到半截名字整块扫描了几次
         next_full = 0.0  # 兜底、半截名字整块扫描最早什么时候能再扫（按上次整块耗时拉开）
+        game_at = None  # 这局识别线程第一次看到对局的时刻（1.3.1：很久没认出就放慢兜底）
+        game_hit = late_logged = False  # 这局认出过三选一（标题条、整块扫描都算）
+        known_seen = False  # 这局有一段时间按“位置都认出过”不定时兜底
         while not self._stop.is_set():
             self._sync_vision_thread()
             if self.state["phase"] != "ingame":
+                if game_at is not None and known_seen and not game_hit:
+                    # 1.3.1：不定时兜底的一局整局没认出：下一局照原来的节奏兜底，认出一次后再停
+                    if not getattr(self, "_known_missed", False):
+                        log.info("上一局没认出三选一：下一局照常兜底整块扫描，认出后再停")
+                    self._known_missed = True
+                elif game_hit:
+                    self._known_missed = False
+                known_seen = False
+                game_at, game_hit, late_logged = None, False, False
                 proven = None
                 verify_layout = False
                 garbled_n = 0
@@ -718,6 +842,7 @@ class Engine:
                                  * self.settings.speed_factor, self._read_cpu_ms)
                     self._log_vision_cost(self._detector)
                 self._log_full_scans()
+                self._log_vision_errors()
                 capture.release()  # 不在局内就关掉截屏实例：它占着上次截图大小的位图（4K 约 33MB），挂托盘时不该一直留着
                 self.state["vision"]["status"] = "idle"
                 self._rescan.wait(1.0)
@@ -744,6 +869,8 @@ class Engine:
             if proven is not None and proven != (rect.width, rect.height):
                 proven = None  # 换过窗口尺寸：换回来也要等标题条重新认出才放慢
             now = time.monotonic()
+            if game_at is None:
+                game_at = now
             forced = self._rescan.is_set()
             self._rescan.clear()
             offer, ran = None, False
@@ -773,8 +900,17 @@ class Engine:
                             verify_layout = verify_layout or check
                             proven = (rect.width, rect.height)
                         # 一直识别不到：整块扫描一次，防止卡片位置变了
+                        waited = 0.0 if game_hit else now - game_at
+                        known = (proven is None and not getattr(self, "_known_missed", False)
+                                 and bool(getattr(det, "layouts_known", lambda w, h: False)(rect.width, rect.height)))
+                        known_seen = known_seen or known
                         every = self._fallback_every(det.confirmed_for(rect.width, rect.height),
-                                                     proven is not None)
+                                                     proven is not None, waited, known)
+                        self._fallback_last = every
+                        if not late_logged and proven is None and waited >= getattr(
+                                self.settings, "fallback_late_after_s", Settings.fallback_late_after_s):
+                            late_logged = True
+                            log.info("进对局 %.0f 秒还没认出三选一：兜底整块扫描放慢到每 %g 秒", waited, every)
                         suspect = getattr(det, "layout_suspect", False)
                         if suspect:
                             det.clear_layout_suspect()
@@ -793,6 +929,10 @@ class Engine:
                             started = time.monotonic()
                             offer = self._observed_scan(det, rect, full=True, reason="garbled", hwnd=hwnd)
                             next_full = self._full_gap_end(started)
+                        elif idle and getattr(det, "non_offer_screen", False):
+                            # 属性碎片界面：不是三选一，也不是定位错了。整块扫描只会读出一样的碎片名
+                            skipped = self._garbled_skipped = getattr(self, "_garbled_skipped", {})
+                            skipped["碎片界面"] = skipped.get("碎片界面", 0) + 1
                         elif idle and now - last_full > every and now >= next_full:
                             last_full = now
                             started = time.monotonic()
@@ -808,8 +948,12 @@ class Engine:
                     offer = self._observed_scan(det, rect, full=True,
                         reason="manual" if forced else "bootstrap", check_blank=True, hwnd=hwnd)
                     ran = True
-            except Exception:
-                log.exception("识别异常")
+            except Exception as e:
+                backoff = self._vision_error(e)
+                if backoff:
+                    self._stop.wait(backoff)
+            else:
+                self._mem_streak = 0
             self.state["vision"].update(status="scanning", calibrated=det.confirmed_for(rect.width, rect.height))
             if ran and getattr(self, "_scan_discarded", False):
                 # 不把“旧画面被丢弃”累计成三次读空，也不再用旧客户区触发整块兜底。
@@ -823,6 +967,7 @@ class Engine:
                     if offer is not None:
                         misses = 0
                         last_hit = now
+                        game_hit = True
                         if not visible:
                             self._save_offer_shot(rect)  # 趁浮窗还没画上去
                         visible = True
@@ -953,8 +1098,9 @@ class Engine:
             log.info("这局标题优先：检测框=%d 实际认字=%d 提前完成=%d 重复名字拒绝=%d 同名多处=%d",
                      c.get("full_detected", 0), c.get("full_recognized", 0), c.get("full_early", 0),
                      c.get("full_duplicate_reject", 0), c.get("full_repeat_name", 0))
-            log.info("这局空闲检查：像素检查=%d 跳过读字=%d 检查异常=%d",
-                     c.get("idle_probe", 0), c.get("idle_skipped", 0), c.get("idle_probe_errors", 0))
+            log.info("这局空闲检查：像素检查=%d 跳过读字=%d 检查异常=%d 碎片界面=%d 只读一列没字=%d",
+                     c.get("idle_probe", 0), c.get("idle_skipped", 0), c.get("idle_probe_errors", 0),
+                     c.get("non_offer", 0), c.get("probe_skip", 0))
         det.cost = dict.fromkeys(c, 0)
 
     SHOTS_KEEP = 3

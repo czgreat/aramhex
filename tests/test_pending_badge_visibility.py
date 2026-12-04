@@ -9,6 +9,14 @@ from lolhex.vision.matcher import NameMatcher
 from test_offer_group_transition import group_detector
 from test_reroll_continuity import change_columns
 
+
+@pytest.fixture(autouse=True)
+def _all_columns(monkeypatch):
+    """这些用例的识别替身按调用顺序给结果，空闲时又按“每列都读”数次数：关掉 1.3.1 的空闲先读一列。
+    先读一列另有用例（test_perf_batch_131.py）。"""
+    from lolhex import cloud
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"strip_probe": False}}))
+
 IDS = ['2128', '1029', '1373', '2096', '2001', '2002']
 NAMES = ['甲甲', '乙乙', '丙丙', '丁丁', '戊戊', '己己']
 

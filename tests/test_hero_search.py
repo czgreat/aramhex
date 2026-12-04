@@ -5,7 +5,7 @@ import pytest
 
 
 def test_resolve_hero_by_alias(store):
-    assert store.resolve_hero("提百万") == "17"      # 玩家叫法（Hexdata）
+    assert store.resolve_hero("提百万") == "17"      # 玩家叫法（hero_nicknames.json）
     assert store.resolve_hero("快乐风男") == "157"
     assert store.resolve_hero("tm") == "17"          # 腾讯关键词里的拼音缩写
     assert store.resolve_hero("火女") == "1"

@@ -10,7 +10,9 @@ from lolhex.data.official import ManagedOfficial
 from scripts import official_data as publisher
 
 
-def test_mixed_build_package_keeps_order_and_updates_same_date_after_game(tmp_path):
+def test_mixed_build_package_keeps_order_and_updates_same_date_after_game(tmp_path, monkeypatch):
+    from lolhex import cloud  # 这里测顺序不变；1.3.1 起局数不到门槛的三件套不显示，另见 test_equipment_bands
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"core_min_games": False}}))
     from lolhex.data.public import PublicStore
     from lolhex.panel import hero_panel
     from lolhex.ui import buildview

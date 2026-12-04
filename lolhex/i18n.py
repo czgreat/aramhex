@@ -137,3 +137,12 @@ def ui_texts(key: str, lang: str) -> list[str]:
             if t and t not in out:
                 out.append(t)
     return out
+
+
+def shard_names() -> tuple[str, ...]:
+    """各语言的属性碎片名（「韧性碎片」「Tenacity Shard」「行動妨害耐性のかけら」「Care Package」……）。
+    不分设置里选的语言都认：哪种语言都没有叫这些名字的海克斯，选错语言的玩家也能用。"""
+    out: list[str] = []
+    for names in (_table().get("shards") or {}).values():
+        out.extend(n for n in names if n not in out)
+    return tuple(out)

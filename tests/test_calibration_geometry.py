@@ -36,6 +36,26 @@ def test_recorded_left_shift_is_rejected_before_publish_or_save(tmp_path,caplog)
     det=detector_with_centers(centers,path)
     original=det.calibration
     det._low_match_reads=1
+    # 1.3.1 row_geometry：中间那条间距对不上，选组时就不要它；左右两张照常出、缺中间，
+    # 不当成认全，也不改已确认的校准。
+    offer=det.scan_full(np.zeros((2160,3840,3),np.uint8))
+    assert offer.slots==['0',None,'2'] and not offer.padded
+    assert det.calibration is original
+    assert path.read_bytes()==before
+
+
+def test_recorded_left_shift_rejected_with_row_geometry_off(tmp_path,caplog,monkeypatch):
+    from lolhex import cloud
+    monkeypatch.setattr(cloud,'get',lambda:cloud._merge({'features':{'row_geometry':False}}))
+    path=tmp_path/'calibration.json'
+    good=Calibration.default(3840,2160)
+    good.guess=False
+    path.write_text(json.dumps({'boxes':good.boxes,'size':good.size}),encoding='utf-8')
+    before=path.read_bytes()
+    centers=[(b[0]+b[2])*3840/2 for b in BAD_BOXES]
+    det=detector_with_centers(centers,path)
+    original=det.calibration
+    det._low_match_reads=1
     assert det.scan_full(np.zeros((2160,3840,3),np.uint8)) is None
     assert det.calibration is original
     assert det._low_match_reads==1

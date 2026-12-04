@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import math
 import logging
 import os
 import re
@@ -105,6 +106,54 @@ def _parse_config(raw: bytes) -> dict:
     raise ValueError("不是合法的 JSON")
 
 
+# 手改设置文件时常见的怪值（负数、0、超大）：时间间隔类的项读设置时收回到这个范围（1.3.1）
+_RANGES = {
+    "refresh_hours": (0.5, 720), "scan_interval_ms": (50, 5000), "idle_scan_ms": (50, 10000),
+    "bootstrap_interval_s": (0.5, 60), "fallback_scan_s": (1, 7200), "fallback_proven_s": (1, 86400),
+    "fallback_first_s": (1, 600), "garbled_rescan_s": (0.5, 600), "garbled_rescan_max": (0, 1000),
+    "full_scan_gap_x": (0, 100), "auto_idle_factor": (0, 100), "recheck_seconds": (0.5, 600),
+    "pending_seconds": (0, 60), "low_match_reads": (1, 100), "active_hold_s": (0, 600),
+    "match_threshold": (30, 100), "smoothing_games": (0, 100000),
+    "fallback_late_after_s": (60, 3600), "fallback_late_s": (3, 900), "fallback_known_s": (3, 900),
+    "fallback_known_after_s": (30, 3600),
+}
+
+
+def _check_fields(s, log) -> None:
+    """读设置时逐项按默认值的类型检查：类型不对、不是有限数的回到默认值，间隔类的收回到 _RANGES。
+    send_usage 另有更宽的认法（见 load），这里不管。"""
+    dflt = type(s)()
+    bad = []
+    for f in fields(s):
+        name, base, v = f.name, getattr(dflt, f.name), getattr(s, f.name)
+        if name == "send_usage" or not isinstance(base, (bool, int, float, str)):
+            continue
+        if isinstance(base, bool):
+            ok = isinstance(v, bool)
+        elif isinstance(base, (int, float)):
+            # 先在原值上比较、夹范围，再换类型：几百位的 JSON 整数转 float 会 OverflowError
+            ok = (type(v) is int or (type(v) is float and math.isfinite(v)
+                                     and (isinstance(base, float) or v.is_integer())))
+            if ok:
+                lo, hi = _RANGES.get(name, (None, None))
+                if lo is not None and not lo <= v <= hi:
+                    bad.append(f"{name}={v}"[:60])
+                    v = min(max(v, lo), hi)
+                try:
+                    v = type(base)(v)
+                except OverflowError:
+                    ok = False
+                else:
+                    setattr(s, name, v)
+        else:
+            ok = isinstance(v, str)
+        if not ok:
+            bad.append(f"{name}={v!r}"[:60])
+            setattr(s, name, base)
+    if bad:
+        log.warning("设置文件里有怪值，已改回默认或收回范围：%s", "，".join(bad))
+
+
 @dataclass
 class Settings:
     # 在悬浮层与主界面显示胜率数值。关掉后只显示评级与排名。
@@ -136,6 +185,16 @@ class Settings:
     # 1.1.7：这局还没认出过第一次海克斯选择时，整块兜底按这个间隔（秒）。四选一和三选一卡位错开半张，
     # 上一局的定位读不到这局的卡，要靠整块扫描换布局；认出第一次后照旧按上面两项放慢。云控可调，写 30 退回 1.1.6
     fallback_first_s: float = 5.0
+    # 1.3.1：进对局这么多秒还没认出过三选一（多半是没有海克斯的模式，或者这台电脑认不出），兜底整块扫描放慢到
+    # fallback_late_s 一次。1.3.0 日志里正常局从选英雄到第一次出三选一 P99 约 290 秒；整局没认出的 2.4% 的局
+    # 用掉了 30% 的兜底扫描时间。认出一次后照旧。fallback_late_s 写成和 fallback_first_s 一样即退回 1.3.0
+    fallback_late_after_s: float = 300.0
+    fallback_late_s: float = 30.0
+    # 1.3.1：这局还没认出过、但本机这个窗口大小三张和四张的位置都认出过（标题条两种位置轮流读）时，兜底间隔至少这么多秒。
+    # 1.3.0 日志里这种局第一次出推荐 91% 是标题条认出的，兜底整块扫描 97% 什么也没找到。写成 fallback_first_s 一样退回 1.3.0
+    fallback_known_s: float = 15.0
+    # 1.3.1：位置都认出过、这局还没认出时，最多这么久不兜底整块扫描，之后按 fallback_late_s 扫（存的位置失效时的兜底）
+    fallback_known_after_s: float = 300.0
     # 1.1.8：标题条读到半截名字时整块扫描重新定位（1.1.7 起，四选一和三选一卡位错开半张）。两次至少隔 garbled_rescan_s 秒，
     # 每局最多 garbled_rescan_max 次，这局认出过海克斯后不再触发（布局已经对了）；max 写 0 = 不因半截名字整块扫描（1.1.6）。
     # 1.1.7 每 3 秒一次、不限次数：商店价格、装备名、属性碎片也会读成半截名字，一局整块扫描从 1～4 次涨到 7～71 次
@@ -183,6 +242,9 @@ class Settings:
     # 对局中收起详情后隐藏按钮窗口，鼠标移到原位置附近再显示；选人、三选一标签和手动选英雄提示照常显示。
     # 1.1.7 起固定开启，设置页没有这一项；只留给云控 force 当应急开关（关掉就回到常驻按钮）。
     overlay_on_demand: bool = True
+    # 1.3.1：设置页「对局中一直显示浮窗按钮」（GitHub issue #12），默认关。打开后对局里按钮常驻，不再按需隐藏；
+    # 云控 features.overlay_pin_option=false 时设置页不显示这一项、也不生效（回到 1.3.0），玩家选的留着
+    overlay_pinned: bool = False
     # 游戏 / 选英雄在前台时切换出装、加点详情；空字符串禁用。不影响三选一自动推荐。
     overlay_hotkey: str = DEFAULT_OVERLAY_HOTKEY
     # 悬浮按钮的位置：top-right / top-left。
@@ -251,6 +313,7 @@ class Settings:
                 log.warning("设置文件读不了：%s", e)
         known = {f.name for f in fields(cls)}
         s = cls(**{k: v for k, v in data.items() if k in known and k != "extra"})
+        _check_fields(s, log)
         s.extra = {k: v for k, v in data.items() if k not in known and k not in REMOVED}
         if not isinstance(s.user_set, list):
             s.user_set = []

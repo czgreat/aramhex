@@ -13,6 +13,14 @@ from lolhex.vision.title_probe import TitleSignal, probe_titles
 from lolhex.vision.window import Rect
 
 
+@pytest.fixture(autouse=True)
+def _all_columns(monkeypatch):
+    """这些用例的识别替身按调用顺序给结果，空闲时又按“每列都读”数次数：关掉 1.3.1 的空闲先读一列。
+    先读一列另有用例（test_perf_batch_131.py）。"""
+    from lolhex import cloud
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"strip_probe": False}}))
+
+
 def pixels():
     boxes = [(0, 0, 96, 24), (104, 0, 200, 24), (208, 0, 304, 24)]
     return np.full((24, 304, 3), 30, np.uint8), boxes

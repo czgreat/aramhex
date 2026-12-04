@@ -150,6 +150,105 @@ def add_companion(hwnd: int) -> None:
         _companions.add(int(hwnd))
 
 
+# 1.3.1：客户端没在前台时，浮窗图标那一点是不是被别的程序盖住了。只看图标那一点，
+# 客户端还露在另一块屏幕上、旁边开着小窗口时浮窗照常显示。
+GW_HWNDPREV = 3
+WS_EX_TRANSPARENT = 0x20
+_COVER_SCAN_LIMIT = 400  # z 序往上最多看这么多个窗口
+
+
+@dataclass(frozen=True)
+class TopWindow:
+    """z 序上一层顶层窗口的摘要，给 covering() 判断。"""
+    hwnd: int
+    pid: int
+    rect: Rect | None
+    visible: bool = True
+    minimized: bool = False
+    cloaked: bool = False      # 别的虚拟桌面、挂起的商店应用：WS_VISIBLE 但屏幕上看不到
+    click_through: bool = False  # WS_EX_TRANSPARENT：录屏、显卡叠加层这类鼠标穿透的透明层
+
+
+def covering(above, x: int, y: int, target_pid: int, own_pid: int) -> TopWindow | None:
+    """above：目标窗口上面的顶层窗口，从紧挨着的往上。返回第一个盖住 (x, y) 的，没有返回 None。
+    目标程序自己的弹窗、本程序的窗口、看不见的、鼠标穿透的透明层不算。"""
+    for w in above:
+        if w.pid in (target_pid, own_pid) or w.hwnd in _companions:
+            continue
+        if not w.visible or w.minimized or w.cloaked or w.click_through or w.rect is None:
+            continue
+        r = w.rect
+        if r.width > 0 and r.height > 0 and r.left <= x < r.right and r.top <= y < r.bottom:
+            return w
+    return None
+
+
+def _visible_rect(dwm, hwnd: int) -> Rect | None:
+    """DWMWA_EXTENDED_FRAME_BOUNDS：窗口在屏幕上看得见的部分（不含看不见的拖拽边框），物理像素；拿不到返回 None。"""
+    rc = wintypes.RECT()
+    try:
+        if dwm(wintypes.HWND(hwnd), 9, ctypes.byref(rc), ctypes.sizeof(rc)) != 0:
+            return None
+    except (OSError, ValueError):
+        return None
+    w, h = rc.right - rc.left, rc.bottom - rc.top
+    return Rect(rc.left, rc.top, w, h) if w > 0 and h > 0 else None
+
+
+def _windows_above(hwnd: int, x: int, y: int):
+    """hwnd 上面的顶层窗口。1.3.1 复核：不可见、最小化、没盖到 (x, y) 的直接跳过，不查进程、DWM 和样式
+    （客户端在后台时每 250 毫秒查一次，上面可能有几百个窗口）。"""
+    u = ctypes.windll.user32
+    u.GetWindow.argtypes = (wintypes.HWND, wintypes.UINT)
+    u.GetWindow.restype = wintypes.HWND
+    u.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+    u.GetWindowLongW.restype = wintypes.LONG
+    try:
+        dwm = ctypes.windll.dwmapi.DwmGetWindowAttribute
+    except (OSError, AttributeError):
+        dwm = None
+    h = u.GetWindow(hwnd, GW_HWNDPREV)
+    for _ in range(_COVER_SCAN_LIMIT):
+        if not h:
+            return
+        h = int(h)
+        if not u.IsWindowVisible(h) or u.IsIconic(h):
+            h = u.GetWindow(h, GW_HWNDPREV)
+            continue
+        r = window_rect(h)
+        if r is None or not (r.left <= x < r.right and r.top <= y < r.bottom):
+            h = u.GetWindow(h, GW_HWNDPREV)
+            continue
+        # 1.3.1：GetWindowRect 含 Windows 10/11 窗口四周看不见的拖拽边框（约 7 像素），贴着浮窗图标的窗口
+        # 会被误当成盖住了它。DWM 能给出画面上真正看得见的范围时用它，给不出照旧用 GetWindowRect
+        if dwm is not None:
+            r = _visible_rect(dwm, h) or r
+            if not (r.left <= x < r.right and r.top <= y < r.bottom):
+                h = u.GetWindow(h, GW_HWNDPREV)
+                continue
+        pid = wintypes.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        cloaked = wintypes.DWORD(0)
+        if dwm is not None:
+            dwm(wintypes.HWND(h), 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))  # DWMWA_CLOAKED
+        yield TopWindow(h, int(pid.value), r, True, False,
+                        bool(cloaked.value), bool(u.GetWindowLongW(h, -20) & WS_EX_TRANSPARENT))  # GWL_EXSTYLE
+        h = u.GetWindow(h, GW_HWNDPREV)
+
+
+def covered_by(hwnd: int, x: int, y: int) -> int:
+    """(x, y)（物理像素）这一点上，盖在 hwnd 上面的别的程序窗口；没被盖住、不是 Windows、查不了返回 0。"""
+    if not IS_WINDOWS or not hwnd:
+        return 0
+    try:
+        pid = wintypes.DWORD()
+        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        w = covering(_windows_above(hwnd, x, y), x, y, int(pid.value), os.getpid())
+    except (OSError, AttributeError, ValueError):
+        return 0
+    return w.hwnd if w else 0
+
+
 class _PowerThrottling(ctypes.Structure):
     _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG), ("StateMask", wintypes.ULONG)]
 

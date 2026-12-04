@@ -275,16 +275,20 @@ def _band_shrink(tables_all: tuple[dict, dict], tables_band: tuple[dict, dict]) 
     return int(min(SHRINK_MAX, max(SHRINK_MIN, 0.25 / tau2)))
 
 
-def load_best(folders: list[tuple[Path, str]]) -> Dataset | None:
-    """在几个候选目录里挑样本最新、校验通过的一份。"""
+def load_best(folders: list) -> Dataset | None:
+    """在几个候选目录里挑样本最新、校验通过的一份。候选可以是 (目录, 来源)，也可以是已经构造好的 Dataset。"""
     best = None
-    for folder, origin in folders:
-        try:
-            ds = Dataset(folder, origin)
-        except (DatasetError, OSError, ValueError) as e:
-            if (Path(folder) / "latest.json").exists():
-                log.warning("统计数据 %s 不能用：%s", folder, e)
-            continue
+    for item in folders:
+        if isinstance(item, Dataset):
+            ds = item
+        else:
+            folder, origin = item
+            try:
+                ds = Dataset(folder, origin)
+            except (DatasetError, OSError, ValueError) as e:
+                if (Path(folder) / "latest.json").exists():
+                    log.warning("统计数据 %s 不能用：%s", folder, e)
+                continue
         if best is None or (ds.snapshot_at, ds.patch, ds.seq) > (best.snapshot_at, best.patch, best.seq):
             best = ds
     return best
@@ -461,76 +465,138 @@ class PublicStore(DataStore):
 
     # ---------- 数据集 ----------
 
-    def reload_dataset(self) -> bool:
+    def reload_dataset(self, prebuilt: dict | None = None) -> bool:
         """重新挑选数据；换了一份返回 True。有活动且有活动数据时用活动的，否则用常规的。"""
         if self.hold():
             return False
-        ds = load_best(_cached_folders(self.downloaded) + [(self.bundled, "bundled")])
-        self.event_fallback = False
+        ds, fallback = self._choose(prebuilt or {})
+        with self.activation_guard():
+            if self.hold():
+                return False
+            return self._use_dataset(ds, fallback)
+
+    def _choose(self, prebuilt: dict) -> tuple[Dataset | None, bool]:
+        """挑要用的那份数据，不拿锁：构造一份 Dataset 要核对全部文件的 SHA-256、校验结构，几十毫秒一份。
+        1.3.1 以前在界面也要用的锁里做，换数据时界面卡约 0.4 秒。prebuilt：{目录: 已经构造好的 Dataset}。"""
+        def candidates(dest):
+            return [prebuilt[dest]] if dest in prebuilt else _cached_folders(dest)
+
+        ds = load_best(candidates(self.downloaded) + [self._bundled_dataset()])
+        fallback = False
         if self.event:
-            ev = load_best(_cached_folders(self.event_dir))
+            ev = load_best(candidates(self.event_dir))
             if ev is not None and ev.mode == self.event["mode"]:
                 ds = ev
             else:
-                self.event_fallback = True
-        with self.activation_guard():
-            if self.hold():
-                return False
-            changed = ds is not None and (self.dataset is None or ds.revision != self.dataset.revision)
-            # 内容不变但 seq 增加时，也更新已知序号，避免每次检查都重复下载。
-            self.dataset = ds
-            if changed or ds is None:
-                self._views.clear()
-            self._apply_ranks()
+                fallback = True
+        if ds is not None:
+            try:  # 第一次读表也挪到锁外（_apply_ranks 要用）
+                ds.table(self.band if self.band and ds.bands_available() else None)
+            except (OSError, ValueError):
+                pass
+        return ds, fallback
+
+    def _bundled_dataset(self):
+        """程序自带的那份不会变：构造一次留着，每次挑数据不用再核对一遍。"""
+        cached = getattr(self, "_bundled_ds", None)
+        if cached is not None and cached.folder == self.bundled:
+            return cached
+        try:
+            self._bundled_ds = Dataset(self.bundled, "bundled")
+        except (DatasetError, OSError, ValueError) as e:
+            if (self.bundled / "latest.json").exists():
+                log.warning("统计数据 %s 不能用：%s", self.bundled, e)
+            return (self.bundled, "bundled")
+        return self._bundled_ds
+
+    def _use_dataset(self, ds, fallback: bool) -> bool:
+        """换上挑好的数据。调用方持 activation_guard。"""
+        self.event_fallback = fallback
+        changed = ds is not None and (self.dataset is None or ds.revision != self.dataset.revision)
+        # 内容不变但 seq 增加时，也更新已知序号，避免每次检查都重复下载。
+        self.dataset = ds
+        if changed or ds is None:
+            self._views.clear()
+        self._apply_ranks()
         return changed
 
     def _activate_pending_data(self) -> bool:
-        """下载目录不覆盖当前资料；安全时才换目录并刷新内存。"""
-        with self.activation_guard():
-            if self.hold():
-                return False
-            promoted = False
-            for dest in (self.downloaded, self.event_dir):
-                pending = dest.with_name(dest.name + "-pending")
-                if not pending.exists():
-                    pending = pending.with_name(pending.name + ".old")
-                if not (pending / "latest.json").is_file():
-                    continue
+        """下载目录不覆盖当前资料；安全时才换目录并刷新内存。
+        1.3.1：校验暂存目录、挑数据都在锁外做，锁里只改目录名、换指针；旧目录换好以后再删。"""
+        if self.hold():
+            return False
+        staged = []
+        for dest in (self.downloaded, self.event_dir):
+            pending = dest.with_name(dest.name + "-pending")
+            if not pending.exists():
+                pending = pending.with_name(pending.name + ".old")
+            if not (pending / "latest.json").is_file():
+                continue
+            try:
+                candidate = Dataset(pending, "downloaded")  # 不完整的暂存目录不能进入使用状态。
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                # 坏的暂存目录删掉，下次重新下载；留着的话每次都卡在这里，再也换不了数据
+                log.warning("下载的统计数据不完整，删掉重下：%s", e)
+                shutil.rmtree(pending, ignore_errors=True)
+                continue
+            folders = _cached_folders(dest)
+            if dest == self.downloaded:
+                folders.append(self._bundled_dataset())
+            current = load_best(folders)
+            if current is not None and candidate.mode == current.mode and not newer_manifest(candidate.manifest, current):
+                shutil.rmtree(pending, ignore_errors=True)
+                continue
+            staged.append((dest, pending, candidate))
+        if not staged:
+            return False
+        ds, fallback = self._choose({dest: candidate for dest, _, candidate in staged})
+        stale, swapped = [], False
+        try:
+            with self.activation_guard():
+                if self.hold():
+                    return False
+                done = []
                 try:
-                    candidate = Dataset(pending, "downloaded")  # 不完整的暂存目录不能进入使用状态。
-                except (OSError, ValueError, KeyError, TypeError) as e:
-                    # 坏的暂存目录删掉，下次重新下载；留着的话每次都卡在这里，再也换不了数据
-                    log.warning("下载的统计数据不完整，删掉重下：%s", e)
-                    shutil.rmtree(pending, ignore_errors=True)
-                    continue
-                folders = _cached_folders(dest)
-                old_folders = [folder for folder, _ in folders if folder != dest]
-                if dest == self.downloaded:
-                    folders.append((self.bundled, "bundled"))
-                current = load_best(folders)
-                if current is not None and candidate.mode == current.mode and not newer_manifest(candidate.manifest, current):
-                    shutil.rmtree(pending, ignore_errors=True)
-                    continue
-                backup = dest.with_name(dest.name + f".previous-{time.time_ns()}") if dest.exists() else None
-                if backup is not None:
-                    dest.rename(backup)
-                    old_folders.append(backup)
-                try:
-                    pending.rename(dest)
+                    for dest, pending, candidate in staged:
+                        old_folders = [folder for folder, _ in _cached_folders(dest) if folder != dest]
+                        backup = dest.with_name(dest.name + f".previous-{time.time_ns()}") if dest.exists() else None
+                        if backup is not None:
+                            dest.rename(backup)
+                            old_folders.append(backup)
+                        try:
+                            pending.rename(dest)
+                        except OSError:
+                            if backup is not None:
+                                backup.rename(dest)
+                            raise
+                        done.append((dest, pending, backup, candidate))
+                        candidate.folder = dest  # 校验时读的是暂存目录，换好名以后按正式目录读表
+                        stale += old_folders
                 except OSError:
-                    if backup is not None:
-                        backup.rename(dest)
+                    # 1.3.1：普通、活动两份数据一起换，后一份换不了时把前一份也换回去：硬盘上回到换之前，
+                    # 和内存里正在用的一致；暂存目录留着，下次再换。以前前一份留在新的、内存还是旧的，
+                    # 它的旧目录（.previous-*）也不再有人删
+                    for dest, pending, backup, candidate in reversed(done):
+                        try:
+                            dest.rename(pending)
+                            candidate.folder = pending
+                            if backup is not None:
+                                backup.rename(dest)
+                        except OSError as e:
+                            log.warning("统计数据换到一半失败，%s 没能换回去：%s", dest.name, e)
                     raise
-                for folder in old_folders:
-                    shutil.rmtree(folder, ignore_errors=True)  # 换成功了，旧的不用留
-                promoted = True
-            if not promoted or not self.reload_dataset():
-                return False
-            self.data_updated_at = time.time()
-            self.data_offer = None
-            self.data_note = {"id": self.dataset.revision,
-                              "text": "数据已更新：" + self._describe(self.dataset.manifest)}
-            return True
+                swapped = True
+                if not self._use_dataset(ds, fallback):
+                    return False
+                self.data_updated_at = time.time()
+                self.data_offer = None
+                self.data_note = {"id": self.dataset.revision,
+                                  "text": "数据已更新：" + self._describe(self.dataset.manifest)}
+                return True
+        finally:
+            if swapped:  # 换成功了，旧的不用留；放到锁外删
+                for folder in stale:
+                    shutil.rmtree(folder, ignore_errors=True)
 
     def sync_data(self, force: bool = False, manual: bool = False) -> bool:
         """查数据仓库有没有更新的统计数据，有就下载并换上。下载了新数据返回 True。
@@ -619,7 +685,7 @@ class PublicStore(DataStore):
         # 活动包和常规包的 seq 各自比较，不能拿活动序号判断常规包的新旧。
         current = self.dataset
         if current is not None and current.mode != "normal":
-            current = load_best(_cached_folders(self.downloaded) + [(self.bundled, "bundled")])
+            current = load_best(_cached_folders(self.downloaded) + [self._bundled_dataset()])
         return newer_manifest(remote, current)
 
     @staticmethod
@@ -867,6 +933,13 @@ class PublicStore(DataStore):
         bg, bw = (baseline.get("games"), baseline.get("wins")) if isinstance(baseline, dict) else (None, None)
         baseline_valid = type(bg) is int and bg > 0 and type(bw) is int and 0 <= bw <= bg
         by_style = str(augment_id) == "3081" and cfg.get("recommendation_style") == "destiny_style_v1"
+        # 1.3.1：按流派分列也按装备去重，同一流派可以有多行（风暴狂涌、影焰都是 AP）；云控 features.destiny_multi=false
+        # 退回每个流派一行。数据可选给 style_max（每个流派最多几行），没给就不限（总共仍最多三行）。
+        # 1.3.1 起不写流派（AD/AP…），数据给几件就列几件（用户 12-02）；云控 features.destiny_hide_style=false 恢复写流派。
+        multi = by_style and cloud.feature("destiny_multi")
+        style_max = cfg.get("style_max") if multi and type(cfg.get("style_max")) is int and cfg.get("style_max") > 0 else None
+        show_style = by_style and not cloud.feature("destiny_hide_style")
+        per_style: dict[str, int] = {}
         rows, seen = [], set()
         for x in raw:
             if not isinstance(x, dict):
@@ -876,9 +949,11 @@ class PublicStore(DataStore):
                 continue
             style = x.get("style") if by_style else None
             if by_style and style not in ("AD", "AP", "坦克", "辅助", "不拆"):
-                continue
-            identity = style if by_style else iid
-            if identity in seen:
+                if show_style:
+                    continue
+                style = None  # 不写流派时，数据里出现新流派名的装备照样列出，按装备去重（1.3.1 复核）
+            identity = style if by_style and not multi and style else iid
+            if identity in seen or (style_max and per_style.get(style, 0) >= style_max):
                 continue
             meta = self.items.get(iid) or {}
             name = meta.get("name") or x.get("name")
@@ -900,15 +975,17 @@ class PublicStore(DataStore):
                          "delta": delta,
                          "pick": min(g / denominator, 1.0) if denominator and g else None,
                          "low_sample": x.get("low_sample") is True})
-            if by_style:
+            if show_style:
                 rows[-1]["style"] = style
+            if by_style and style:
+                per_style[style] = per_style.get(style, 0) + 1
             seen.add(identity)
             if len(rows) == 3:  # 发布前校验每英雄最多三行；保留数据提供的顺序
                 break
         if rows:
             return {"source": cfg["source"], "items": rows,
                     "show_rate": cfg.get("show_rate", True) is True,
-                    "show_sample_size": cfg.get("show_sample_size") is True,
+                    "show_sample_size": False,  # 1.3.1：命运之武器、装备都不显示具体局数（用户 12-02）
                     "show_pick_rate": cfg.get("show_pick_rate") is True}
         note = cfg.get("note")  # 都不够格：门槛在数据里定，这里只显示写好的一句话
         return {"source": cfg["source"], "items": [], "note": note[:30]} if isinstance(note, str) and note.strip() else None

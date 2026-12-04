@@ -12,6 +12,7 @@
                 没写 / 连不上 = 开。title_priority 整块扫描先读标题；same_name_once 同一行同名海克斯只算一张；
                 overlay_fit 分数缩放时浮层收回多出的 1 像素、不反复重摆；cards_drop_early 选完英雄卡马上撤卡下胜率；
                 companion_last_fg 客户端被别的程序盖着时点浮窗，不再把标注画到那个程序上
+                crash_log 闪退时记调用栈，下次启动写进日志；关掉不记，下次启动生效
                 four_choice（1.1.8）认四选一、第一次认出没认全时整块核对布局；关掉按三选一认（1.1.5 的认法）
                 panel_no_activate（1.1.9）点浮窗图标、详情不抢前台，只有点进搜英雄的输入框才抢；关掉退回 1.1.8（点了就抢、点完还回去）
                 count_switch（1.2.0）三张、四张之间切换：读到半截名字先按另一种张数读标题条；整块扫描没认全时
@@ -24,6 +25,36 @@
                 三选一标签照常画（从别的程序点进来的不算）；在详情里打字时快捷键不生效。关掉退回 1.1.9
                 overlay_hotkey（1.2.0，没写 = 关）设置页「详情快捷键」和快捷键本身。默认不显示、不注册，只用鼠标移到浮窗位置唤出，
                 设置页「浮窗位置」下面写明；打开退回 1.1.9（玩家设过的键还在设置文件里，打开后照常生效）
+                bang_strict（1.3.1）国服「罪恶快感」「罪恶快感！」模糊命中又没读到感叹号时不认；关掉退回 1.3.0（默认普通版）
+                known_no_fallback（1.3.1）本机这个窗口大小三张、四张的位置都认出过：这局认出之前也不定时整块扫描
+                （换到没认出过的窗口大小、半截名字、点重新识别照旧扫；
+                上一局这样没认出，下一局照常兜底）；关掉退回 fallback_known_s 的放慢
+                size_memory（1.3.1）多存一种窗口大小认出过的位置，换回来直接用；关掉退回 1.3.0（换了大小就重新找）
+                official_first（1.3.1）增量更新先走指定线路（update.prefer，默认官网）、测速时它不算太慢就先用它；关掉退回 1.3.0（备用线路在前，只按速度排）
+                panel_hide_covered（1.3.1）大厅、排队、选英雄时的客户端，或常驻按钮时的游戏，没在前台、浮窗图标那里
+                被别的程序盖住（切去看视频），藏起浮窗，露出来再显示；关掉退回 1.3.0（窗口没最小化就一直显示）
+                overlay_pin_option（1.3.1）设置页「对局中一直显示浮窗按钮」（默认不勾，勾上前提示可能锁帧）；
+                关掉不显示这一项、玩家勾了也按需显示（1.3.0），玩家选的留着
+                late_unconfirmed（1.3.1）位置还没确认（新装、重新校准过、换到没认出过的大小）、进对局 fallback_late_after_s
+                秒还没认出：兜底整块扫描也放慢到 fallback_late_s；关掉退回 1.3.0（一直按 bootstrap 间隔）
+                shard_skip（1.3.1）标题条两列以上读到属性碎片名（「…碎片」「… Shard」「…のかけら」，各语言名字见 i18n.json）：不算半截名字，几秒内不兜底整块扫描。
+                关掉退回 1.3.0（当成半截名字，照常整块扫描）
+                core_min_games（1.3.1）核心三件局数不到门槛（官方资料写的，默认 1000）的路线不显示；关掉照数据全显示
+                core_band_label（1.3.1）核心三件总是标明这位英雄用的前 5% 还是全体（官方资料写明时）；关掉只在选了分段时标
+                destiny_multi（1.3.1）命运之武器同一流派可以显示多件（按装备去重，最多三行）；关掉退回每个流派一行
+                destiny_hide_style（1.3.1）命运之武器不写流派（AD/AP/坦克…），数据给几件列几件；关掉恢复写流派
+                shard_near（1.3.1）碎片名认错一两个字、长名字两头被截掉也算碎片（要比任何海克斯名都像）；关掉只认原样的名字
+                strip_probe（1.3.1）对局里没有三选一时，标题条先读一列（每轮换一列），没字就不读其余几列；
+                关掉退回 1.3.0（每次都读满）
+                full_scan_narrow（1.3.1）整块扫描只看标题所在的 0.25–0.60 窗口高度（本机校准的位置不在里面就放宽），
+                字的放大倍数和原来一样；关掉退回 1.3.0（看 0.10–0.85）
+                small_detect（1.3.1）选英雄卡称号条整条文字检测不放大（按原尺寸）、画面不变时 1 秒最多一次，启动预热的样图不放大；
+                关掉退回 1.3.0（放大七八倍，每次约 1 秒）
+                row_geometry（1.3.1）整块扫描选组时按卡距挑（三张、四张等距，四选一漏一张 1:2，两张差整数个卡距），
+                同一行分数高的干扰字挤不掉真卡、也存不进校准；关掉退回 1.3.0（按分数取前三）
+                lobby_cache（1.3.1）客户端画面连着几次一模一样（大厅、排队）时，「不在选英雄界面」的结果复用 2 秒；
+                关掉退回 1.3.0（每轮都认字）
+                vision_fail_notice（1.3.1）识别线程 10 分钟内整轮出错重来 3 次，托盘提醒一次（每次运行最多一次）；关掉只记日志
     update      检查频率和分批推送（1.1.0 起）：
                   check_minutes   多久查一次云控和新版本（默认 180，30–1440）；启动时、手动「检查更新」照常查
                   data_minutes    多久查一次统计数据（默认 360，60–1440）
@@ -31,6 +62,12 @@
                   rollout_version / rollout_percent  这个版本先只提示一部分人（0–100）。按本机随机编号分组，
                                   同一台电脑分组固定，把比例调大，之前提示过的人仍在里面
                   paused          true 时暂停提示新版本（发现问题时用）；「最低版本」和手动检查不受影响
+                  prefer          增量更新先走哪组线路（1.3.1）："official" 官网（默认），"mirrors" 上面 mirrors.update
+                                  里的备用线路（比如 123 直链）。只要指定的这组不算太慢就先用它，否则按测速快慢排；
+                                  mirrors.update 是空的就还是官网。features.official_first=false 时不看这项（退回 1.3.0）
+                  prefer_min_share 「不算太慢」的比例：指定线路测速不低于最快线路的这么多（默认 0.5，0–1）
+                  prefer_min_kbps  「不算太慢」的绝对速度：指定线路达到这么多 KB/s 也算不慢（默认 0 = 不看，0–100000）。
+                                  两条满足一条就先用指定线路；测出 0（连不上）不会因为指定排第一，只留在末尾兜底
 
     site        换官网地址（1.1.3）{urls: ["https://新域名"]}：检查更新、下载更新、软件里的官网链接先用这里的地址，
                 官方模块内置的永远排在最后兜底。只收 https://域名[:端口]，最多 3 个。
@@ -264,7 +301,10 @@ def _merge(raw: dict) -> dict:
                 if kk in out[k]:
                     out[k][kk] = _coerce(out[k][kk], vv)
                 elif k in _STR_DICTS:
-                    out[k][kk] = str(vv)
+                    vv = str(vv)
+                    if (k == "downloads" or kk == "url") and not vv.startswith("https://"):
+                        continue  # 公告和网盘链接会交给系统打开：只收 https，不收 file:、javascript: 等（1.3.1）
+                    out[k][kk] = vv
                 elif k == "features":
                     if isinstance(vv, bool):
                         out[k][kk] = vv
@@ -359,6 +399,22 @@ def official_minutes() -> int:
     """官方资料检查间隔：0 关闭，60 一小时，43200 三十天。"""
     v = _num((get().get("update") or {}).get("official_minutes", 0), 0)
     return max(0, min(43200, int(v)))
+
+
+def update_prefer() -> str:
+    """增量更新先走哪组线路："official" 或 "mirrors"。写错按官网。"""
+    v = str((get().get("update") or {}).get("prefer") or "official").strip().lower()
+    return v if v in ("official", "mirrors") else "official"
+
+
+def update_prefer_share() -> float:
+    """指定线路测速不低于最快线路的这个比例，就先用它（0–1，默认 0.5）。"""
+    return max(0.0, min(1.0, _num((get().get("update") or {}).get("prefer_min_share", 0.5), 0.5)))
+
+
+def update_prefer_kbps() -> float:
+    """指定线路达到这么多 KB/s 也算不慢（0 = 不看，最多 100000）。"""
+    return max(0.0, min(100000.0, _num((get().get("update") or {}).get("prefer_min_kbps", 0), 0)))
 
 
 def bucket(install_id: str | None) -> int:

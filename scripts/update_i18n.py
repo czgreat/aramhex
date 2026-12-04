@@ -11,6 +11,8 @@
 - trad_skip：繁简统一后和某个海克斯同名的简中装备、英雄、召唤师技能名（装备「救赎」和台服海克斯「救贖」），这几个不做繁简统一。
 - 英雄：Data Dragon 各语言 champion.json 的 name 和 title（按 key 即英雄数字 ID）。
 - 选英雄界面：rcp-fe-lol-champ-select 的 trans.json（预选栏左边的「可用」、开局选卡的「选择你的英雄」）。
+- 属性碎片 shards：海斗里和三选一同一位置弹出的属性碎片（「韧性碎片」「Tenacity Shard」「行動妨害耐性のかけら」），
+  正式服 stringtable 里 cherry_*statanvil_*_name 这一组键。标题条读到它们就知道不是三选一。
 拳头的简中名字和腾讯的应当一致，不一致的条数会打印出来。
 已有海克斯、英雄的名字被改掉或删掉时列出来并停下，不写文件；确认过要改才加 --allow-rename。
 发版检查还会拿上一个正式版再比一次，要改的写进 check_release_data.py 的 FOREIGN_RENAMED。
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -32,6 +35,7 @@ LANGS = {"zh_CN": "zh_cn", "zh_TW": "zh_tw", "zh_MY": "zh_my", "en_US": "en_us",
 # 不收的名字。1339 的马来西亚名「激光治疗术」会让召唤师技能「治疗术」过线；简中名「激光治疗」已经能认出它
 SKIP_NAMES = {("1339", "zh_MY")}
 UI_KEYS = {"bench": "champion_bench_label", "pick": "subset-champions-grid-header"}
+SHARD_KEY = re.compile(r"cherry_(?:gold|pris)?statanvil_[a-z0-9]+_name")
 
 
 def get_json(url: str):
@@ -67,8 +71,13 @@ def pool(mode: dict) -> dict[str, str]:
             if isinstance(v, dict) and v.get("__type") == "AugmentData" and v.get("AugmentPlatformId") and v.get("NameTra")}
 
 
-def augments(branch: str) -> tuple[dict[str, dict[str, str]], dict[str, list[str]]]:
-    """({ID: {语言: 名字}}, {模式: [ID]})。"""
+def shard_names(table: dict) -> list[str]:
+    """一种语言 stringtable 里的属性碎片名（去重、排序）。"""
+    return sorted({v.strip() for k, v in table.items() if SHARD_KEY.fullmatch(k) and isinstance(v, str) and v.strip()})
+
+
+def augments(branch: str, shards: dict[str, list[str]] | None = None) -> tuple[dict[str, dict[str, str]], dict[str, list[str]]]:
+    """({ID: {语言: 名字}}, {模式: [ID]})。给了 shards 就顺带把各语言的属性碎片名填进去。"""
     base = "game/maps/modespecificdata"
     tra: dict[str, str] = {}
     pools: dict[str, list[str]] = {}
@@ -80,6 +89,8 @@ def augments(branch: str) -> tuple[dict[str, dict[str, str]], dict[str, list[str
     out: dict[str, dict[str, str]] = {}
     for lang, d in LANGS.items():
         table = get_json(f"{CD}/{branch}/game/{d}/data/menu/en_us/lol.stringtable.json")["entries"]
+        if shards is not None:
+            shards[lang] = shard_names(table)
         for aid, key in tra.items():
             name = lookup(table, key)
             if name and name.strip() and (aid, lang) not in SKIP_NAMES:
@@ -179,7 +190,10 @@ def main(argv=None) -> int:
     before = json.loads(a.out.read_text(encoding="utf-8")) if a.out.exists() else {}
     old = before.get("augments") or {}
     aug, _ = augments("pbe")
-    names, pools = augments("latest")
+    shards: dict[str, list[str]] = {}
+    names, pools = augments("latest", shards)
+    if missing := [lang for lang in LANGS if not shards.get(lang)]:
+        raise SystemExit(f"这些语言没取到属性碎片名：{missing}；拳头改了键名就改 SHARD_KEY")
     aug.update(names)  # 正式服的名字优先
     live = set(json.loads((ROOT / "lolhex/data/bundled/augments.json").read_text(encoding="utf-8")))
     print("zh_MY 同名处理（名字, ID, 留给）：", drop_my_duplicates(aug, live, old))
@@ -209,9 +223,10 @@ def main(argv=None) -> int:
 
     out = {"_说明": "外服名字表，scripts/update_i18n.py 生成。augments/heroes 按腾讯同一套 ID；heroes 每种语言是 [名字, 称号]。"
                     "zh_MY（马来西亚服简中）1.1.4 加入，中文模式和繁中一起认。拳头已删的海克斯保留旧名字。"
-                    "pools 是正式服各模式的海克斯，trad 是繁简对照，trad_skip 是不做繁简统一的装备等名字。",
+                    "pools 是正式服各模式的海克斯，trad 是繁简对照，trad_skip 是不做繁简统一的装备等名字，"
+                    "shards 是各语言的属性碎片名（标题条读到就不是三选一）。",
            "ddragon": ver, "pools": pools, "trad": trad, "trad_skip": skip, "augments": dict(sorted(aug.items(), key=lambda kv: int(kv[0]))),
-           "heroes": dict(sorted(hero.items(), key=lambda kv: int(kv[0]))), "ui": ui}
+           "heroes": dict(sorted(hero.items(), key=lambda kv: int(kv[0]))), "ui": ui, "shards": shards}
     a.out.write_text(json.dumps(out, ensure_ascii=False, indent=0, sort_keys=False) + "\n", encoding="utf-8")
     print(f"写入 {a.out}：海克斯 {len(aug)} 个、英雄 {len(hero)} 个")
     return 0

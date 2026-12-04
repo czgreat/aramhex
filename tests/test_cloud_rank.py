@@ -103,14 +103,17 @@ def test_rank_unreachable(fake_official):
         rank.lookup("a#1")
 
 
-def test_cloud_mirrors_go_first(cloud_json):
+def test_cloud_mirrors_go_after_the_official_site(cloud_json):
     from lolhex import patch
     cloud_json({"mirrors": {
         "update": ["https://new.example/u/{version}/", "http://insecure.example/x"], "data": ["https://new.example/u/data"]},
         "features": {"autoshot": False}})
     cloud.refresh()
     src = patch.sources_for("1.2.3")
-    assert src[0] == "https://new.example/u/1.2.3" and not any("insecure" in s for s in src)
+    # 1.3.1：官网排第一，云控备用线路在官网后面、GitHub 前面
+    site = patch.official_sources("1.2.3")
+    assert site and src[:len(site) + 1] == site + ["https://new.example/u/1.2.3"]
+    assert not any("insecure" in s for s in src)
     assert cloud.mirrors("data") == ["https://new.example/u/data"]
     assert cloud.feature("autoshot") is False and cloud.feature("other") is True
 

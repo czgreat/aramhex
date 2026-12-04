@@ -154,7 +154,9 @@ def test_fuzzy_same_name_except_bang():
     assert matcher.match("罪恶快惑！")[0] == "3004"
     assert matcher.match("罪悪快感!")[0] == "3004"
     assert matcher.match("罪恶快感！x")[0] == "3004"
-    assert matcher.match("罪恶快惑")[0] == "1322"
+    # 1.3.1：模糊命中、没读到感叹号时不猜（历史配对里默认普通版会换错卡）
+    assert matcher.match("罪恶快惑")[0] is None and matcher.match("罪恶快感+")[0] is None
+    assert matcher.match("罪恶快感")[0] == "1322" and matcher.match("罪恶快感！")[0] == "3004"  # 一字不差照旧
 
 
 def test_old_traditional_setting_loads_as_chinese(tmp_path):

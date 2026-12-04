@@ -22,7 +22,7 @@ def test_defaults_on_when_offline_or_unset(monkeypatch):
 
 
 def test_same_name_once_can_be_turned_off(monkeypatch):
-    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"same_name_once": False}}))
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"same_name_once": False, "row_geometry": False}}))
     h, H = hits()
     assert [aid for _, aid, _ in sorted(AugmentDetector._pick_row(h, H), key=lambda t: t[0].cx)] == ["A", "A", "C"]  # 1.1.1 的做法
     assert cloud._merge({"features": {"same_name_once": "false"}})["features"].get("same_name_once") is None  # 只认 true/false

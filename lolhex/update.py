@@ -81,7 +81,7 @@ def check_site(current: str, timeout: float, url: str) -> dict | None:
     name, download_url = s.get("name"), s.get("url")
     sha = str(s.get("sha256") or "").lower()
     ok = bool(isinstance(name, str) and FILE_RE.fullmatch(name) and re.fullmatch(r"[0-9a-f]{64}", sha)
-              and isinstance(download_url, str) and download_url)
+              and isinstance(download_url, str) and download_url.startswith("https://"))
     return {"version": version, "file": s.get("name") if ok else None, "sha256": sha if ok else None,
             "size": s.get("size") if ok else None, "url": s.get("url") if ok else None,
             "notes": str(j.get("notes") or "").strip()[:600], "page": RELEASES_PAGE, "mirror": not ok}

@@ -124,7 +124,7 @@ def test_destiny_display_controls_do_not_drop_counts_and_respect_hidden_rates(st
         _add_file(store.dataset.folder, "hero_augment_items.json", cfg)
         store.dataset = Dataset(store.dataset.folder, store.dataset.origin)
         hint = store.augment_items("17", "3081")
-        assert hint["show_sample_size"] and hint["show_pick_rate"]
+        assert not hint["show_sample_size"] and hint["show_pick_rate"]  # 1.3.1 起不显示局数
         row = hint["items"][0]
         assert row["games"] == 2000 and row["win"] == expected
         assert (row["delta"] is not None) == (not change)
@@ -133,10 +133,10 @@ def test_destiny_display_controls_do_not_drop_counts_and_respect_hidden_rates(st
 @pytest.mark.parametrize("options,show_win,expected", [
     ({}, True, "胜率 57.0% · +5.0"),
     ({"show_rate": False}, True, "+5.0"),
-    ({"show_sample_size": True}, True, "胜率 57.0% · +5.0 · 2,000局"),
+    ({"show_sample_size": True}, True, "胜率 57.0% · +5.0"),  # 1.3.1 起不显示局数
     ({"show_pick_rate": True}, True, "胜率 57.0% · +5.0 · 选取 20%"),
     ({}, False, ""),
-    ({"show_sample_size": True}, False, "2,000局"),
+    ({"show_sample_size": True}, False, ""),
 ])
 def test_destiny_overlay_renders_only_requested_statistics(options, show_win, expected):
     from PySide6.QtCore import QRect
@@ -239,8 +239,10 @@ def test_item_hint_note_only_when_nothing_qualifies(tmp_path, monkeypatch):
     layer.close()
 
 
-def test_destiny_style_order_labels_and_baselines(store):
+def test_destiny_style_order_labels_and_baselines(store, monkeypatch):
+    from lolhex import cloud
     from lolhex.ui.overlay import BadgeLayer
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"destiny_hide_style": False}}))
     cfg = {"17": {"3081": {"source": "stats", "recommendation_style": "destiny_style_v1", "total": 14000,
         "baseline": {"games": 14000, "wins": 7000}, "show_delta": True, "items": [
         {"style": "bad", "item": "3135", "games": 2100, "wins": 1100},
@@ -251,6 +253,76 @@ def test_destiny_style_order_labels_and_baselines(store):
     store.dataset = Dataset(store.dataset.folder, store.dataset.origin)
     rows = store.augment_items("17", "3081")["items"]
     assert [(r["style"], r["item"], r["pick"], r["delta"]) for r in rows] == [
-        ("AP", "4645", .5, None), ("AD", "3153", .2, None)]
+        ("AP", "4645", .5, None), ("AP", "3135", None, None), ("AD", "3153", .2, None)]
     assert BadgeLayer._item_hint_label(rows[0]) == f"AP · {rows[0]['name']}"
     assert BadgeLayer._item_hint_label({"style": "不拆", "name": "心之钢"}) == "心之钢"
+
+
+# ---------- 1.3.1：命运之武器同一流派可以多行 ----------
+
+def _destiny(store, items, **extra):
+    cfg = {"17": {"3081": {"source": "stats", "recommendation_style": "destiny_style_v1", **extra, "items": items}}}
+    _add_file(store.dataset.folder, "hero_augment_items.json", cfg)
+    store.dataset = Dataset(store.dataset.folder, store.dataset.origin)
+    return store.augment_items("17", "3081")["items"]
+
+
+AP2 = [{"style": "AP", "item": "4645", "games": 2100, "wins": 1100},
+       {"style": "AP", "item": "3135", "games": 2400, "wins": 1400},
+       {"style": "AP", "item": "4645", "games": 900, "wins": 500},
+       {"style": "AD", "item": "3153", "games": 1100, "wins": 600},
+       {"style": "坦克", "item": "3084", "games": 1000, "wins": 520}]
+
+
+def test_destiny_same_style_shows_several_items_in_order(store):
+    rows = _destiny(store, AP2)
+    assert [(r.get("style"), r["item"]) for r in rows] == [(None, "4645"), (None, "3135"), (None, "3153")]
+
+
+def test_destiny_hides_style_label_and_lists_what_data_gives(store):
+    from lolhex.ui.overlay import BadgeLayer
+    rows = _destiny(store, AP2[:2])
+    assert [r["item"] for r in rows] == ["4645", "3135"] and all("style" not in r for r in rows)
+    assert BadgeLayer._item_hint_label(rows[0]) == rows[0]["name"]
+
+
+def test_destiny_hide_style_off_writes_style_again(store, monkeypatch):
+    from lolhex import cloud
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"destiny_hide_style": False}}))
+    rows = _destiny(store, AP2, style_label="first")  # 旧草案字段 style_label 不再理会
+    assert [(r.get("style"), r["item"]) for r in rows] == [("AP", "4645"), ("AP", "3135"), ("AD", "3153")]
+
+
+def test_destiny_unknown_style_still_listed_when_style_hidden(store, monkeypatch):
+    # 复核 1.3.1：不写流派以后，数据里出现新流派名的装备照样列出；写流派时仍跳过
+    from lolhex import cloud
+    items = [{"style": "法坦", "item": "3084", "games": 1000, "wins": 520},
+             {"style": "法坦", "item": "3084", "games": 900, "wins": 500},
+             {"style": "AP", "item": "4645", "games": 2100, "wins": 1100}]
+    assert [r["item"] for r in _destiny(store, items)] == ["3084", "4645"]
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"destiny_multi": False}}))
+    assert [r["item"] for r in _destiny(store, items)] == ["3084", "4645"]
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"destiny_hide_style": False}}))
+    assert [r["item"] for r in _destiny(store, items)] == ["4645"]
+
+
+def test_destiny_style_max_limits_rows_per_style(store):
+    rows = _destiny(store, AP2, style_max=1)
+    assert [r["item"] for r in rows] == ["4645", "3153", "3084"]
+
+
+def test_destiny_multi_off_restores_one_row_per_style(store, monkeypatch):
+    from lolhex import cloud
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"destiny_multi": False}}))
+    rows = _destiny(store, AP2, style_max=5)
+    assert [r["item"] for r in rows] == ["4645", "3153", "3084"]
+
+
+def test_old_format_destiny_still_dedups_by_item(store):
+    cfg = {"17": {"3081": {"source": "stats", "items": [
+        {"item": "4645", "games": 2100, "wins": 1100}, {"item": "4645", "games": 900, "wins": 500},
+        {"item": "3135", "games": 2400, "wins": 1400}]}}}
+    _add_file(store.dataset.folder, "hero_augment_items.json", cfg)
+    store.dataset = Dataset(store.dataset.folder, store.dataset.origin)
+    rows = store.augment_items("17", "3081")["items"]
+    assert [r["item"] for r in rows] == ["4645", "3135"] and all("style" not in r for r in rows)

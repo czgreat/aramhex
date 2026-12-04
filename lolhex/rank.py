@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 
 import requests
@@ -80,12 +81,18 @@ def describe(res: dict) -> str:
     """一句话：前 3.1%（高分）· 艾欧尼亚 · 近 30 天 120 局 · 数据截至 10-16"""
     if not res or not res.get("results"):
         return ""
+    # 主界面按富文本显示（用 <br> 换行）：服务器返回的文字一律转义，不能带标签进来
+    e = html.escape
     r = res["results"][0]
-    s = f"前 {top_pct(r['top'])}（{r['band_name']}）· {r['region_name']} · 近 30 天 {r['games']} 局"
-    if res.get("as_of"):
-        s += f" · 数据截至 {res['as_of'][5:10]}"
+    s = f"前 {top_pct(r['top'])}（{e(r['band_name'])}）· {e(r['region_name'])} · 近 30 天 {int(r['games'])} 局"
+    if isinstance(res.get("as_of"), str) and res["as_of"]:
+        s += f" · 数据截至 {e(res['as_of'][5:10])}"
     if r.get("solo_top"):
-        s += f"<br>单排对局水平：相当于区内前 {top_pct(r['solo_top'])}（近 30 天单排 {r.get('solo_games') or 0} 局）"
+        s += f"<br>单排对局水平：相当于区内前 {top_pct(r['solo_top'])}（近 30 天单排 {_int(r.get('solo_games'))} 局）"
     if len(res["results"]) > 1:
-        s += "<br>另有：" + "、".join(f"{x['region_name']} {x['band_name']}" for x in res["results"][1:3])
+        s += "<br>另有：" + "、".join(f"{e(x['region_name'])} {e(x['band_name'])}" for x in res["results"][1:3])
     return s
+
+
+def _int(v) -> int:
+    return int(v) if type(v) in (int, float) and v == v and abs(v) < 1e9 else 0

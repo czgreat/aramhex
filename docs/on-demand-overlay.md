@@ -1,6 +1,8 @@
 # 对局中按需显示浮窗按钮
 
-1.1.7 起固定开启，设置页没有开关。试用版里曾是默认关闭的勾选项；1.1.7 读设置时一律打开，也不算玩家改过的项。云控 `force: {"overlay_on_demand": false}` 可应急恢复常驻按钮。
+1.1.7 起默认开启。试用版里曾是默认关闭的勾选项；1.1.7 读设置时一律打开，也不算玩家改过的项。云控 `force: {"overlay_on_demand": false}` 可应急恢复常驻按钮。
+
+1.3.1 起设置页「浮窗位置」下面有「对局中一直显示浮窗按钮」（设置项 `overlay_pinned`，默认不勾，GitHub issue #12）。勾上前弹窗提示：游戏上面一直盖着窗口，部分电脑可能锁帧、掉帧，点「取消」不改；勾着时下面那行说明改成锁帧提醒。勾上后对局里按钮常驻，不按需隐藏；游戏被别的程序盖住时照样藏（`features.panel_hide_covered`）。云控 `features.overlay_pin_option=false` 时不显示这一项，勾过的也按需显示（1.3.0），玩家的选择留在设置文件里，开关打开后接着用。实际按不按需由 `Engine.on_demand()` 统一算：`overlay_on_demand and not (overlay_pinned and overlay_pin_option)`。
 
 ## 显示规则
 

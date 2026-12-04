@@ -13,19 +13,23 @@
 
 from __future__ import annotations
 
+import inspect
+import itertools
 import json
 import logging
 import math
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
 
 from .. import cloud
-from ..config import Settings
+from ..config import Settings, atomic_write_text
 from .matcher import NameMatcher
 from .ocr import OCR, TextLine
 from .window import Rect
@@ -36,6 +40,14 @@ log = logging.getLogger(__name__)
 BAND = (0.12, 0.10, 0.88, 0.85)  # x0, y0, x1, y1
 DETECT_MAX_W = 1600               # 检测前把区域缩到这个宽度以内（4K 下约缩一半）
 REC_HEIGHT = 48                   # 识别前把标题块缩放到这个高度
+# 1.3.1 整块扫描只看标题所在的这一段高度（相对窗口）。游戏界面按高度缩放，标题在 0.39–0.43 H
+# （DEFAULT_BOXES，四选一同高）；本机校准过的位置不在这段里就往外放宽。以前看 0.10–0.85 H，
+# 检测一半时间花在给技能栏、血条、聊天框这些字认字上。云控 features.full_scan_narrow=false 退回
+NARROW_Y = (0.25, 0.60)
+NARROW_MARGIN = 0.05
+# RapidOCR 检测前把短边放大到这么多（Det.limit_side_len，limit_type=min）。收窄后的区域照原来区域的放大倍数检测，
+# 不然短边变短、反而放大更多、更慢（实测 1080p 0.48 → 0.87 秒）；字在检测时的大小和原来一样
+DET_SHORT_SIDE = 736
 # 没有本机校准时先用的默认标题位置：国服 4K（16:9）实机多次校准的结果，按窗口比例。
 # 游戏界面按高度缩放、水平居中，其他宽高比按这个规律换算。猜错了也没关系：
 # 识别不到就照常整块扫描，扫到三张后换成本机的校准结果。
@@ -49,6 +61,15 @@ CARD_SPACING_H = (DEFAULT_BOXES[2][0] - DEFAULT_BOXES[0][0]) / 2 * 16 / 9
 GARBLED_READS = 2
 GARBLED_HOLD_S = 1.0
 GARBLED_CONF = 0.8
+# 属性碎片（「韧性碎片」「法术穿透碎片」「生命值与体型碎片」）的选择框和三选一的标题在同一位置。
+# 读到两列以上是碎片，就不是三选一、也不是定位错了：不算半截名字，NON_OFFER_HOLD_S 秒内不做兜底整块扫描。
+# 各语言的碎片名在 i18n.json 的 shards（拳头公开数据），结尾是「碎片」「Shard」「のかけら」；
+# 几个不是这样结尾的（「关爱包裹」「Care Package」「仕送り」）按名字认。哪种语言都没有这样结尾的海克斯
+# （英雄称号「幻石碎片」「Shard of the Monolith」不在海克斯匹配表里）。云控 features.shard_skip=false 关掉。
+NON_OFFER_SUFFIXES = ("碎片", "shard", "shards", "かけら")
+NON_OFFER_HOLD_S = 5.0
+# 碎片名认错一两个字也算（本机 OCR 读合成画面：「Sharo」「SPhard」「1关爱包裹」、日文长名两头截掉）
+SHARD_NEAR = 80.0
 CARD_COUNTS = (3, 4)  # 四选一（测试服地图）：卡距、卡宽和标题高度与三选一相同，整组仍以屏幕中心对称
 # 读到半截名字时先换成另一种张数的位置试读（1.2.0）；这么多秒内没认出卡就换回原来的位置
 TRIAL_S = 3.0
@@ -60,6 +81,14 @@ def _band(W: int, H: int) -> tuple[int, int, int, int]:
     half = min(0.5, (1.5 * CARD_SPACING_H + 0.11) * H / max(1, W))
     bx0, bx1 = min(BAND[0], 0.5 - half), max(BAND[2], 0.5 + half)
     return int(bx0 * W), int(BAND[1] * H), int(bx1 * W), int(BAND[3] * H)
+
+
+def _takes_upscale(fn) -> bool:
+    """识别器能不能按次指定放大倍数（OCR.detect / detect_prioritized 的 max_upscale）；测试里的替身不能。"""
+    try:
+        return "max_upscale" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 def _shifted_boxes(boxes, count: int) -> list[tuple[float, float, float, float]]:
@@ -188,6 +217,7 @@ class AugmentDetector:
         self.group_confirm = defaults.group_confirm
         self.idle_ocr_guard = defaults.idle_ocr_guard
         self._idle_read_at = float("-inf")
+        self._probe_next = 0  # 空闲时这一轮先读哪一列（1.3.1，每轮换一列）
         self.calibration: Calibration | None = None
         self._last_fp: np.ndarray | None = None
         self._last_result: Offer | None = None
@@ -200,6 +230,7 @@ class AugmentDetector:
         self._low_match_reads = 0  # 已稳定后，有限次数的新 OCR 确认；缓存空值不作新证据。
         self._garbled_reads = 0    # 连续几次标题条只读到半截名字（见 GARBLED_READS）
         self._garbled_since = 0.0  # 第一次读到半截名字的时刻
+        self._non_offer_until = 0.0  # 标题条读到属性碎片界面：这之前不当三选一、不兜底整块扫描
         self._group_target: list[str | None] | None = None
         self._group_counts: list[int] = [0] * 3
         self._group_since = 0.0
@@ -218,6 +249,11 @@ class AugmentDetector:
                      "name_reject": 0, "color_reject": 0, "color_trust": 0, "pending": 0}
         # 本机确认过的三张、四张标题位置（1.2.0，存在 calibration.json 的 layouts）：张数 → 位置
         self._layouts: dict[int, Calibration] = {}
+        # 上一种窗口大小认出过的位置（1.3.1，calibration.json 的 previous）：(最近那份, 张数 → 位置)。
+        # 换回这个大小时直接用，不用重新整块扫描找位置。只多留一种，够来回切两种分辨率
+        self._spare: tuple[Calibration, dict[int, Calibration]] | None = None
+        # 刚离开、新大小还没认出位置时，离开的那份先放这里；新大小认出、写盘时才变成 previous
+        self._parked: tuple[Calibration, dict[int, Calibration]] | None = None
         self._alternating = False  # 这局已在三张、四张的位置之间轮流读（日志只记一次）
         self._derived: Calibration | None = None  # 轮流读时按确认过的位置推算出的那份（见 confirmed_for）
         self.calibration = self._load_calibration()
@@ -289,6 +325,15 @@ class AugmentDetector:
         candidate = Calibration(_layout_boxes(base.boxes, count), (w, h), guess=True)
         return candidate if candidate.valid() else None
 
+    def layouts_known(self, w: int, h: int) -> bool:
+        """这个窗口大小上，三张、四张的标题位置本机都认出过（不是推算的），而且会轮流读（1.3.1）。
+        这时还没认出三选一，标题条两种位置都在读，盲扫整块的用处小。"""
+        if not (cloud.feature("layout_memory") and cloud.feature("count_switch") and cloud.feature("four_choice")):
+            return False
+        with self._track_lock:
+            return all((c := self._layouts.get(n)) is not None and tuple(c.size) == (w, h) and not c.guess
+                       for n in CARD_COUNTS)
+
     def alternate_count(self, w: int, h: int) -> bool:
         """这局还没认出海克斯、标题条这次没读到卡：下次按另一种张数的位置读（1.2.0）。
         四选一地图开局不用再等整块扫描（慢的电脑要好几秒），上一局四选一、这局三选一也一样。
@@ -336,6 +381,7 @@ class AugmentDetector:
             log.warning("忽略损坏三选一校准：文件无法解析或尺寸、坐标类型错误")
             return None
         self._layouts = self._saved_layouts(d)
+        self._spare = self._saved_spare(d.get("previous"), tuple(calibration.size))
         if not calibration.valid():
             log.warning("忽略无效三选一校准：尺寸、坐标类型错误，或标题区域越界、重叠、顺序错误")
             return None
@@ -358,6 +404,60 @@ class AugmentDetector:
             if c.valid():
                 out[c.count] = c
         return out
+
+    @classmethod
+    def _saved_spare(cls, raw, current: tuple) -> tuple[Calibration, dict[int, Calibration]] | None:
+        """calibration.json 的 previous：上一种窗口大小的位置（1.3.1）。坏了、和现在同一个大小都不用。"""
+        if not isinstance(raw, dict):
+            return None
+        try:
+            latest = Calibration([tuple(b) for b in raw["boxes"]], tuple(raw["size"]))
+        except (ValueError, KeyError, TypeError, OverflowError):
+            return None
+        if not latest.valid() or tuple(latest.size) == current:
+            return None
+        layouts = {n: c for n, c in cls._saved_layouts(raw).items() if tuple(c.size) == tuple(latest.size)}
+        layouts[latest.count] = latest
+        return latest, layouts
+
+    def _known_here(self) -> tuple[Calibration, dict[int, Calibration]] | None:
+        """现在这个窗口大小本机认出过的位置：(最近那份, 张数 → 位置)；只有默认位置时返回 None。"""
+        cur = self.calibration
+        if cur is None:
+            return None
+        size = tuple(cur.size)
+        layouts = {n: c for n, c in self._layouts.items() if tuple(c.size) == size and not c.guess}
+        if not cur.guess:
+            layouts[cur.count] = cur
+        if not layouts:
+            return None
+        return (cur if not cur.guess else layouts[min(layouts)]), layouts
+
+    def _use_saved_size(self, w: int, h: int) -> bool:
+        """换到本机认出过的另一种窗口大小：直接用那时的位置（云控 features.size_memory 可关）。
+        刚离开、新大小还没认出就又换回来的（_parked），和 previous 都算。"""
+        if not cloud.feature("size_memory"):
+            return False
+        for slot in ("_parked", "_spare"):
+            saved = getattr(self, slot)
+            if saved is None or tuple(saved[0].size) != (w, h):
+                continue
+            latest, layouts = saved
+            if latest.count == 4 and not cloud.feature("four_choice"):
+                if 3 not in layouts:
+                    return False  # 留着，四选一打开后还能用；这个大小按三选一重新找位置
+                latest = layouts[3]
+            if slot == "_spare":
+                # 和 previous 互换：现在这份（或刚离开、还没被新大小顶掉的那份）变成 previous
+                self._spare = self._parked or self._known_here()
+            self._parked = None
+            self._layouts = dict(layouts)
+            self.calibration = latest
+            self._derived = None
+            log.info("窗口换成 %dx%d：用本机在这个大小上认出过的位置", w, h)
+            self._save_calibration()
+            return True
+        return False
 
     def restore_calibration(self) -> bool:
         """丢掉内存里的位置后，换回本机存的那份（和刚启动时一样）。分辨率不同的那份不会被用上：
@@ -387,6 +487,7 @@ class AugmentDetector:
             self._pending = [None] * self._n()
             self._low_match_reads = 0
             self._garbled_reads = 0
+            self._non_offer_until = 0.0
             self._group_target = None
             self._group_counts = [0] * self._n()
             self._alternating = False
@@ -396,6 +497,11 @@ class AugmentDetector:
         """标题条连续读到半截名字：卡片数多半和定位不符，该整块扫描重新定位了。"""
         return self._garbled_reads >= GARBLED_READS or (
             self._garbled_reads > 0 and time.monotonic() - self._garbled_since >= GARBLED_HOLD_S)
+
+    @property
+    def non_offer_screen(self) -> bool:
+        """标题条刚读到的是属性碎片界面（不是三选一）。"""
+        return time.monotonic() < self._non_offer_until
 
     def clear_layout_suspect(self) -> None:
         self._garbled_reads = 0
@@ -433,18 +539,29 @@ class AugmentDetector:
         return self.calibrated_for(w, h) and (not self.calibration.guess or self.calibration is self._derived)
 
     def ensure_calibration(self, w: int, h: int) -> None:
-        """这个窗口大小还没校准过：先用默认位置，第一次选海克斯就能走轻量检查。"""
-        if not self.calibrated_for(w, h):
-            self._idle_read_at = float("-inf")
-            self._trial_from = None
-            self.calibration = Calibration.default(w, h)
-            self._last_fp = None
-            self._cells = [None] * self._n()
-            self._stable = None
-            self._pending = [None] * self._n()
-            self._low_match_reads = 0
-            self._group_target = None
-            self._group_counts = [0] * self._n()
+        """这个窗口大小还没校准过：先用默认位置，第一次选海克斯就能走轻量检查。
+        在锁里做（1.3.1 起这里可能写盘），和界面线程的「重新校准」不会交错。"""
+        with self._track_lock:
+            if not self.calibrated_for(w, h):
+                self._idle_read_at = float("-inf")
+                if self._trial_from is not None:
+                    self.calibration = self._trial_from  # 正在试读另一种张数：留下的是试读前那份
+                self._trial_from = None
+                if not self._use_saved_size(w, h):
+                    if cloud.feature("size_memory") and self._parked is None:
+                        # 刚离开的大小先放着，新大小认出位置、写盘时才替换 previous：
+                        # 中途经过一个没认出过的大小（切分辨率时的临时窗口）不会把 previous 顶掉
+                        here = self._known_here()
+                        if here is not None and tuple(here[0].size) != (w, h):
+                            self._parked = here
+                    self.calibration = Calibration.default(w, h)
+                self._last_fp = None
+                self._cells = [None] * self._n()
+                self._stable = None
+                self._pending = [None] * self._n()
+                self._low_match_reads = 0
+                self._group_target = None
+                self._group_counts = [0] * self._n()
 
     def reset_calibration(self) -> None:
         with self._track_lock:
@@ -452,6 +569,7 @@ class AugmentDetector:
             self._trial_from = None
             self.calibration = None
             self._layouts = {}
+            self._spare = self._parked = None
             self._last_fp = None
             self._cells = [None] * self._n()
             self._stable = None
@@ -459,8 +577,12 @@ class AugmentDetector:
             self._low_match_reads = 0
             self._group_target = None
             self._group_counts = [0] * self._n()
-        if self.calib_path and self.calib_path.exists():
-            self.calib_path.unlink()
+            # 1.3.1：删文件也放在锁里（识别线程换窗口大小时会写这个文件）；删不掉只记日志，不让界面出错
+            if self.calib_path:
+                try:
+                    self.calib_path.unlink(missing_ok=True)
+                except OSError as e:
+                    log.warning("校准文件删不掉：%s", e)
 
     def _save_calibration(self) -> None:
         if getattr(self, "_defer_calibration", False):
@@ -474,8 +596,21 @@ class AugmentDetector:
             if not self.calibration.guess:
                 self._layouts[self.calibration.count] = self.calibration
             layouts = {str(n): {"boxes": c.boxes, "size": c.size} for n, c in sorted(self._layouts.items())}
-            self.calib_path.write_text(json.dumps({"boxes": self.calibration.boxes, "size": self.calibration.size,
-                                                   "layouts": layouts}), encoding="utf-8")
+            data = {"boxes": self.calibration.boxes, "size": self.calibration.size, "layouts": layouts}
+            parked = self._parked
+            if parked is not None and not self.calibration.guess and tuple(parked[0].size) != tuple(self.calibration.size):
+                self._spare, self._parked = parked, None  # 新大小认出了位置：刚离开的那份成为 previous
+            spare = self._spare
+            if spare is not None and tuple(spare[0].size) != tuple(self.calibration.size):
+                # 1.3.1：上一种窗口大小的位置也留着（1.3.0 及以前不读这项）
+                data["previous"] = {"boxes": spare[0].boxes, "size": spare[0].size,
+                                    "layouts": {str(n): {"boxes": c.boxes, "size": c.size}
+                                                for n, c in sorted(spare[1].items())}}
+            # 1.3.1：原子写（写一半断电、被占用不会留下坏文件）；写不进去只记日志，内存里的位置照用
+            try:
+                atomic_write_text(self.calib_path, json.dumps(data))
+            except OSError as e:
+                log.warning("校准文件写不进去：%s", e)
 
     @contextmanager
     def defer_calibration_writes(self):
@@ -504,12 +639,18 @@ class AugmentDetector:
             self._stable = None
             self._pending = [None] * self._n()
         x0, y0, x1, y1 = _band(W, H)
-        band = frame[y0:y1, x0:x1]
-        scale = min(1.0, DETECT_MAX_W / max(1, band.shape[1]))
-        image = _resize(band, scale)
+        scale = min(1.0, DETECT_MAX_W / max(1, x1 - x0))
         priority = getattr(self.ocr, "detect_prioritized", None)
         if not cloud.feature("title_priority"):
             priority = None  # 云控 features.title_priority=false：退回 1.1.1 的整块全部认字
+        upscale = None
+        if cloud.feature("full_scan_narrow") and _takes_upscale(priority if callable(priority) else self.ocr.detect):
+            short = max(1.0, min(x1 - x0, y1 - y0) * scale)
+            upscale = max(1.0, DET_SHORT_SIDE / short)
+            y0, y1 = self._narrow_rows(W, H, y0, y1)
+        band = frame[y0:y1, x0:x1]
+        image = _resize(band, scale)
+        extra = {} if upscale is None else {"max_upscale": upscale}
         if callable(priority):
             from .title_rows import title_groups, title_plan
             # 提前收工只按三选一判断；四选一定位时先用默认三列，四张卡走完整认字。
@@ -543,12 +684,12 @@ class AugmentDetector:
             def plans(boxes):
                 return [plan for group in title_groups(boxes, regions)
                         if (plan := title_plan(boxes, group, H, scale, (x0, y0))) is not None]
-            lines, stats = priority(image, plans, accept_titles)
+            lines, stats = priority(image, plans, accept_titles, **extra)
             for key, value in (("full_detected", stats["detected"]), ("full_recognized", stats["recognized"]),
                                ("full_early", int(stats["early"]))):
                 self.cost[key] = self.cost.get(key, 0) + value
         else:
-            lines = self.ocr.detect(image)
+            lines = self.ocr.detect(image, **extra)
         self.cost["full_lines"] += len(lines)
         hits: list[tuple[TextLine, str, float]] = []
         for ln in lines:
@@ -593,6 +734,18 @@ class AugmentDetector:
                   offer.observation, texts, slots, scores)
         return offer
 
+    def _narrow_rows(self, W: int, H: int, y0: int, y1: int) -> tuple[int, int]:
+        """整块扫描收窄后的上下边（像素），不超出原来的 y0–y1。本机校准过的标题上下各留 NARROW_MARGIN。"""
+        top, bottom = NARROW_Y
+        # 界面线程可能同时把 calibration 置空（重新校准）：在锁里取一份再用
+        with self._track_lock:
+            cal = self.calibration if self.calibrated_for(W, H) else None
+        if cal is not None:
+            boxes = cal.boxes
+            top = min(top, min(b[1] for b in boxes) - NARROW_MARGIN)
+            bottom = max(bottom, max(b[3] for b in boxes) + NARROW_MARGIN)
+        return max(y0, int(top * H)), min(y1, int(bottom * H))
+
     def _log_repeated_names(self, hits, group, W, H) -> None:
         """诊断：选中那一行里同一个海克斯在别的横向位置也匹配到了。只记海克斯名和相对位置，限频 60 秒。"""
         if not group:
@@ -616,6 +769,7 @@ class AugmentDetector:
         """同一水平线上、横向分开的匹配项；一张卡只取分数最高的一条。"""
         best: list = []
         once = cloud.feature("same_name_once")
+        geometry = cloud.feature("row_geometry")
         for ln, _, _ in (hits if anchors is None else anchors):
             row = [t for t in hits if abs(t[0].cy - ln.cy) < 0.03 * H]
             # 同一张卡上可能匹配到多行（标题 + 描述里提到别的海克斯名），按横向距离去重。
@@ -623,16 +777,75 @@ class AugmentDetector:
             uniq: list = []
             # 三选一不会出现两张同名卡：同一个海克斯在别处又匹配到（1.1.1 日志里中框常被定在宽 0.38 处，
             # 读成左卡的名字），只留分数最高的那条，别让它挤掉真正的中卡。
-            for t in row:
-                if all(abs(t[0].cx - u[0].cx) > 0.08 * H and (not once or t[1] != u[1]) for u in uniq):
-                    uniq.append(t)
+            # row_geometry 打开时同名留到挑组合时再去：先按分数去掉同名的话，分数一样的错位同名条
+            # 可能排在前面、把真卡挤掉。
+            # 横向去重也留给挑组合：同一列里分数高的干扰条先占位，会把旁边的真卡扔掉。
+            # 挑出的组合卡距至少 0.2H，同一列不会选进两条。
+            if geometry:
+                uniq = AugmentDetector._fitting_cards(row, H, distinct=once)
+            else:
+                for t in row:
+                    if all(abs(t[0].cx - u[0].cx) > 0.08 * H and (not once or t[1] != u[1]) for u in uniq):
+                        uniq.append(t)
             if len(uniq) > len(best):
                 best = uniq
+        if geometry:
+            return best
         if len(best) >= 4 and cloud.feature("four_choice"):
             four = sorted(best[:4], key=lambda t: t[0].cx)
             if AugmentDetector._even([t[0].cx for t in four], H):
                 return four  # 四选一：四张等距排开
         return best[:3]
+
+    @staticmethod
+    def _fitting_cards(row, H, distinct: bool = True) -> list:
+        """从同一行的匹配里挑间距像一组海克斯卡的几张（1.3.1）。
+
+        只按分数取前三，同一行里分数高的干扰字（描述里提到的海克斯名）会挤掉真卡，
+        错误位置还会被存成已确认的校准。先找四张等距（四选一），再找三张（等距，或四选一漏一张时
+        间距 1:2），再找两张（差整数个卡距）。同样张数先要等距的，再要卡距接近实机（CARD_SPACING_H）的，
+        最后看总分。都对不上时一张也不选。
+        distinct（same_name_once）：一组里不能有两张同名。
+        云控 features.row_geometry=false 退回 1.3.0（按分数取前三、四张等距才算四选一）。"""
+        pool = row[:10]  # 已按分数从高到低；同一列的标题和干扰条都在里面
+        sizes = ([4] if cloud.feature("four_choice") else []) + [3, 2]
+        for n in sizes:
+            fits = [c for c in itertools.combinations(pool, n)
+                    if (not distinct or len({t[1] for t in c}) == n)
+                    and AugmentDetector._card_spacing([t[0].cx for t in c], H)]
+            if fits:
+                return list(max(fits, key=lambda c: AugmentDetector._fit_rank(c, H)))
+        return []
+
+    @staticmethod
+    def _fit_rank(cards, H):
+        c = sorted(t[0].cx for t in cards)
+        gaps = np.diff(c)
+        even = len(c) >= 3 and AugmentDetector._even(c, H)
+        unit = float(np.mean(gaps)) if even else float(min(gaps))
+        if len(c) == 2:
+            unit /= max(1, round(unit / (CARD_SPACING_H * H)))
+        off = abs(unit / (CARD_SPACING_H * H) - 1)
+        # 卡距同样像实机时，间距更齐的在前：真卡心等距，错位的干扰条会让间距忽大忽小
+        spread = float(np.max(np.abs(gaps - np.mean(gaps)))) / float(np.mean(gaps)) if even else 0.0
+        return (even, -round(off * 10), -round(spread * 20), sum(t[2] for t in cards))
+
+    @staticmethod
+    def _card_spacing(centers, H) -> bool:
+        c = sorted(centers)
+        if len(c) >= 3 and AugmentDetector._even(c, H):
+            return True
+        if len(c) == 3 and cloud.feature("four_choice"):
+            gaps = np.diff(c)
+            s = float(min(gaps))
+            return 0.2 * H <= s <= 0.5 * H and abs(float(max(gaps)) / s - 2) <= 0.3
+        if len(c) == 2:
+            gap = c[1] - c[0]
+            if 0.2 * H <= gap <= 0.5 * H:
+                return True  # 相邻两张：和三张齐全时允许的卡距范围一样（不同分辨率/界面缩放卡距不一）
+            k = gap / (CARD_SPACING_H * H)
+            return round(k) in (2, 3) and abs(k - round(k)) <= 0.2
+        return False
 
     @staticmethod
     def _even(centers, H) -> bool:
@@ -806,6 +1019,8 @@ class AugmentDetector:
             now-c["at"] >= self.recheck_seconds for c in self._cells))
         if self._last_window == win and not fp_changed(self._last_fp, fp) and not due and not any(self._pending) and not confirming and self._group_target is None:
             self.cost["strip_cache"] += 1
+            if self._non_offer_until > 0 and now < self._non_offer_until:
+                self._non_offer_until = now + NON_OFFER_HOLD_S  # 画面没变，还是那个碎片界面
             log.debug("海克斯OCR source=cache observation=%d", self._observation)
             return replace(self._last_result, source="cache") if self._last_result else None
         if self._last_window != win:
@@ -843,6 +1058,7 @@ class AugmentDetector:
             low_match_reads = self._low_match_reads
             last_result = self._last_result
             group_target = self._group_target
+            trial = self._trial_from is not None
         sx, sy = region.left-win.left, region.top-win.top
         rarities = [None] * len(pb)
         if rarities_map and color_check != "off":
@@ -855,24 +1071,44 @@ class AugmentDetector:
         fingerprints = [fingerprint(crop) for crop in crops]
         # 取快照：别的线程（换窗口、对局结束）随时可能 clear_tracking 把 self._cells 换成空的，
         # 这一轮全程按快照算，读完再写回；被清过就不写回旧读数
-        changed = [old is None or fp_changed(old["fp"], fp)
+        # skipped：上一轮空闲时只读了别的列、这一列没读（1.3.1），不能当读过
+        changed = [old is None or old.get("skipped", False) or fp_changed(old["fp"], fp)
                    for old, fp in zip(cells, fingerprints)]
         confirming = stable is not None and 0 < low_match_reads < self.low_match_reads
         urgent = any(changed) or any(pending) or confirming or group_target is not None
+        # 1.3.1：对局里大部分时间没有三选一，以前标题条每读一次都认满三列（约占一个核的 20%）。
+        # 空闲时先读一列（每轮换一列：定位和卡片数对不上时，正中那列可能刚好夹在两张卡之间），
+        # 这一列没字就不读另外几列；有字照旧全读，三选一出现时不会晚。云控 features.strip_probe=false 退回
+        probe = None
+        if (len(pb) >= 2 and last_result is None and stable is None and not any(pending)
+                and group_target is None and not confirming and not trial and cloud.feature("strip_probe")):
+            probe = self._probe_next % len(pb)
+            self._probe_next += 1
+        skip_rest = False
         expired = [i for i, old in enumerate(cells) if old is not None
                    and last_result is not None and now-old["at"] >= self.recheck_seconds]
         # 定期检查一次只读一列；先响应变化，最迟两倍周期内仍安排复查，防动画饿死其他列。
         maintenance = min(expired, key=lambda i: cells[i]["at"]) if expired else None
         if maintenance is not None and urgent and now-cells[maintenance]["at"] < 2*self.recheck_seconds:
             maintenance = None
-        for i, (x0, y0, x1, y1) in enumerate(pb):
+        order = list(range(len(pb))) if probe is None else [probe] + [i for i in range(len(pb)) if i != probe]
+        columns = {}
+        for i in order:
+            x0, y0, x1, y1 = pb[i]
             crop, fp = crops[i], fingerprints[i]
             old = cells[i]
-            read = (old is None or changed[i] or pending[i] is not None or group_target is not None or i == maintenance
+            if skip_rest:
+                # 试读的那列没字：这列不读，记成“没读过”，下一轮照常算变化
+                cells[i] = {"fp": fp, "at": now, "text": "", "conf": 0.0, "aid": None, "score": 0.0, "skipped": True}
+                columns[i] = (False, None, "", 0.0)
+                continue
+            read = (old is None or old.get("skipped", False) or changed[i] or pending[i] is not None or group_target is not None or i == maintenance
                     # 低命中批次里读到的新名字还没走确认，恢复时必须重读；
                     # 只重读空列会把它留在原始缓存中，继续发布旧卡直到定期复查。
                     or (confirming and old is not None
-                        and (old["aid"] is None or old["aid"] != stable.slots[i])))
+                        and (old["aid"] is None or old["aid"] != stable.slots[i]))
+                    # 先读的那列自己没变、别的列变了：要重读这一列才能说“没字”，不能拿上一轮的空白跳过别的列
+                    or (i == probe and any(changed)))
             if read:
                 scale = REC_HEIGHT / max(1, crop.shape[0])
                 txt, conf = self.ocr.recognize(_resize(crop, scale))
@@ -901,6 +1137,12 @@ class AugmentDetector:
                           i, txt, conf, aid, sc)
             else:
                 txt, aid, sc = old["text"], old["aid"], old["score"]
+            columns[i] = (read, aid, txt, sc)
+            if i == probe and not aid and not txt.strip():
+                # 一个字也算有字：定位和卡片数对不上时，最边上那列常常只读到半个名字的一个字
+                skip_rest = True
+        for i, (x0, y0, x1, y1) in enumerate(pb):
+            read, aid, txt, sc = columns[i]
             fresh.append(read)
             slots.append(aid)
             texts.append(txt)
@@ -913,13 +1155,25 @@ class AugmentDetector:
                 return None  # 读的时候布局或跟踪状态变了：这一轮的结果作废
             self._cells = cells
             self._pending = pending
+            if skip_rest:
+                # 只读了一列、没字：不是三选一。半截名字、碎片界面的计数都不动，等读全的那一轮再算
+                self.cost["probe_skip"] = self.cost.get("probe_skip", 0) + 1
+                self._last_result = None
+                return None
             if any(fresh):
                 self._observation += 1
             offer = Offer(slots, texts, scores, boxes, padded=True, source="strip", observation=self._observation)
             self._mark_display_pending(offer, fresh)
             garbled = sum(1 for i, read in enumerate(fresh) if read and not slots[i]
                           and len(texts[i].strip()) >= 2 and cells[i]["conf"] >= GARBLED_CONF)
-            if offer.matched() < 2 and garbled >= 2:
+            shards = sum(1 for i, read in enumerate(fresh) if read and not slots[i] and _non_offer_title(texts[i]))
+            if offer.matched() < 2 and shards >= 2 and cloud.feature("shard_skip"):
+                if not self.non_offer_screen:
+                    log.info("标题条读到属性碎片界面 %s：不是三选一，%g 秒内不整块扫描", texts, NON_OFFER_HOLD_S)
+                self._non_offer_until = now + NON_OFFER_HOLD_S
+                self._garbled_reads = 0
+                self.cost["non_offer"] = self.cost.get("non_offer", 0) + 1
+            elif offer.matched() < 2 and garbled >= 2:
                 self._garbled_reads += 1
                 if self._garbled_reads == 1:
                     self._garbled_since = now
@@ -928,6 +1182,8 @@ class AugmentDetector:
                              GARBLED_READS, texts, len(pb))
             elif any(fresh):
                 self._garbled_reads = 0
+            if offer.matched() >= 2:
+                self._non_offer_until = 0.0
             if self.calibration.guess and offer.matched() == len(pb):
                 self.calibration.guess = False  # 默认位置在本机对上了，存下来
                 self._save_calibration()
@@ -1061,3 +1317,49 @@ class AugmentDetector:
             if abs(x - cx) < spacing / 2:
                 return i
         return None
+
+
+def _shard_key(text: str) -> str:
+    """比较用：去空白、小写，去掉结尾的「x2」（「ランダムのかけらx2」）。"""
+    t = "".join(ch for ch in unicodedata.normalize("NFKC", text or "") if not ch.isspace()).lower()
+    return t[:-2] if len(t) > 2 and t[-2] == "x" and t[-1].isdigit() else t
+
+
+@lru_cache(maxsize=1)
+def _shard_keys() -> frozenset[str]:
+    from .. import i18n
+    return frozenset(k for n in i18n.shard_names() if len(k := _shard_key(n)) >= 3)
+
+
+@lru_cache(maxsize=1)
+def _augment_keys() -> tuple[str, ...]:
+    """各语言的海克斯名（比较用写法）：近似认碎片时，读到的字离哪个海克斯名更近或一样近就不算碎片。"""
+    from .. import i18n
+    keys = {_shard_key(n) for names in (i18n._table().get("augments") or {}).values() for n in names.values()}
+    return tuple(sorted(k for k in keys if len(k) >= 2))
+
+
+def _near(got: str, name: str) -> float:
+    """读到的字和某个名字有多像（0–100）。比名字短的按片段比：窄屏下长名字两头会被标题框截掉
+    （「リティカルダメージのかけ」），但至少要有名字的六成长、4 个字。"""
+    from rapidfuzz import fuzz
+    if len(got) < len(name):
+        return fuzz.partial_ratio(got, name) if len(got) >= max(4, 0.6 * len(name)) else 0.0
+    return fuzz.ratio(got, name)
+
+
+@lru_cache(maxsize=256)
+def _near_shard(t: str) -> bool:
+    best = max((_near(t, k) for k in _shard_keys()), default=0.0)
+    return best >= SHARD_NEAR and all(_near(t, k) < best for k in _augment_keys())
+
+
+def _non_offer_title(text: str) -> bool:
+    """标题条读到的是属性碎片这类非海克斯的选择框：至少 3 个字，以「碎片」「Shard」「かけら」结尾，或者就是某个碎片名；
+    认错一两个字、两头被截掉的，和某个碎片名够像、又比任何海克斯名都像，也算（云控 features.shard_near）。"""
+    t = _shard_key(text)
+    if len(t) < 3:
+        return False
+    if t.endswith(NON_OFFER_SUFFIXES) or t in _shard_keys():
+        return True
+    return len(t) >= 4 and cloud.feature("shard_near") and _near_shard(t)

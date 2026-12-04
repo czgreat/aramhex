@@ -10,6 +10,13 @@ from lolhex.vision.ocr import OCR, ReadPlan
 from lolhex.vision.title_rows import title_groups, title_plan
 
 
+@pytest.fixture(autouse=True)
+def _full_band(monkeypatch):
+    """这些用例的检测替身按原来的整块区域（BAND）写死了坐标：关掉 1.3.1 的收窄。收窄另有用例。"""
+    from lolhex import cloud
+    monkeypatch.setattr(cloud, "get", lambda: cloud._merge({"features": {"full_scan_narrow": False}}))
+
+
 def box(a, b, c, d):
     return np.array([[a,b],[c,b],[c,d],[a,d]],dtype=float)
 

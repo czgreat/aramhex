@@ -20,6 +20,10 @@ from pathlib import Path
 from . import http, tencent
 from ..config import atomic_write_text
 
+# 核心三件局数不到这么多的路线不显示（用户点名的路线可能只有几百局；1.3.1，用户 12-02：局数少的不显示，也不标“样本少”）
+CORE_MIN_GAMES = 1000
+CORE_LABELS = {"high": "前 5%", "all": "全体"}
+
 log = logging.getLogger(__name__)
 
 CDRAGON_AUG = ("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/"
@@ -30,12 +34,11 @@ _ALIASES: dict[str, list[str]] | None = None
 
 
 def hero_aliases() -> dict[str, list[str]]:
-    """玩家常用叫法，随安装包带：hero_aliases.json（来源：Hexdata，hexdata.com.cn）
-    + hero_nicknames.json（网上常见外号，人工整理）。"""
+    """玩家常用叫法，随安装包带：hero_nicknames.json（网上常见外号，人工整理）。"""
     global _ALIASES
     if _ALIASES is None:
         _ALIASES = {}
-        for name, key in (("hero_aliases.json", "aliases"), ("hero_nicknames.json", "nicknames")):
+        for name, key in (("hero_nicknames.json", "nicknames"),):
             try:
                 d = json.loads(Path(__file__).with_name(name).read_text(encoding="utf-8"))[key]
             except (OSError, ValueError, KeyError):
@@ -279,6 +282,28 @@ class DataStore:
                 if any(kl in t for t in self.hero_terms(hid) if not t.isascii()):
                     return hid
         return None
+
+    def core_release(self) -> dict:
+        """官方资料里三件套的人群和门槛（official.core_release 解析过的）；没有官方资料或旧资料时为空。"""
+        official = getattr(self, "official", None)
+        return getattr(official.snapshot, "core_release", {}) if official is not None else {}
+
+    def core_population(self, hero_id: str) -> str | None:
+        """这位英雄核心三件用的人群（1.3.1）："high"（前 5%）、"all"（全体）；官方资料没写或用的外部数据时为 None。"""
+        cr = self.core_release()
+        hid = str(hero_id)
+        if not cr or hid in cr["external_heroes"]:
+            return None
+        if hid in cr["overrides"]:
+            return cr["overrides"][hid]
+        if hid in cr["all_heroes"]:
+            return "all"
+        return cr.get("default_band")
+
+    def core_min_games(self) -> int:
+        """核心三件每条路线至少多少局才显示（官方资料的门槛，没写按 CORE_MIN_GAMES）。"""
+        cr = self.core_release()
+        return cr.get("minimum_games") or CORE_MIN_GAMES
 
     def official_hero(self, hero_id: str, allow_network: bool = True) -> dict | None:
         result = self._official_hero(hero_id, allow_network)
