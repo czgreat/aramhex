@@ -118,6 +118,7 @@ pwsh -NoProfile -File packaging\package.ps1 -Dist <正式程序目录> -Version 
 | `features.known_no_fallback` | `true` | 1.3.1 本机这个窗口大小三张、四张的位置都认出过时，这局认出之前也不定时兜底整块扫描（换到没认出过的窗口大小、半截名字、点重新识别照旧扫；进对局超过 `fallback_late_after_s` 按 `fallback_late_s` 扫；上一局这样没认出，下一局照常兜底，认出后再停）；`false` 退回按 `fallback_known_s` 放慢 |
 | `features.size_memory` | `true` | 1.3.1 `calibration.json` 多存一种窗口大小的位置（`previous`），换回来直接用（中途经过没认出过的大小不会把它顶掉）；`false` 退回 1.3.0：换了大小就重新找位置 |
 | `features.official_first` | `true` | 1.3.1 增量更新官网优先（见 patch.py）；`false` 退回 1.3.0：云控备用线路在前，测速只按速度排 |
+| `features.check_official_first` | `true` | 1.3.2 增量更新的清单（manifest.json）先问官网，再问备用线路；`false` 退回 1.3.1：清单和文件用同一个顺序 |
 | `features.panel_hide_covered` | `true` | 1.3.1 大厅、排队、选英雄时的客户端，或常驻按钮时的游戏，没在前台、浮窗图标那一点被别的程序盖住（切去看视频）超过 0.5 秒就藏浮窗，露出来马上显示；只看那一点，露在另一块屏幕上照常显示；`false` 退回 1.3.0：窗口没最小化就一直显示 |
 | `features.overlay_pin_option` | `true` | 1.3.1 设置页「对局中一直显示浮窗按钮」（`overlay_pinned`，默认不勾；勾上前弹窗提示可能锁帧、掉帧）；`false` 退回 1.3.0：不显示这一项，勾过的也按需显示，玩家的选择留在设置文件里 |
 | `features.late_unconfirmed` | `true` | 1.3.1 位置还没确认（新装、重新校准过、换到没认出过的大小）时，进对局 `fallback_late_after_s`（300）秒还没认出三选一，兜底整块扫描也放慢到 `fallback_late_s`（30）秒；`false` 退回 1.3.0：一直按 `bootstrap_interval_s` |
@@ -134,6 +135,23 @@ pwsh -NoProfile -File packaging\package.ps1 -Dist <正式程序目录> -Version 
 | `features.destiny_hide_style` | `true` | 1.3.1 命运之武器不写流派（AD/AP/坦克…），数据给几件列几件；`false` 恢复写流派 |
 
 兜底整块扫描完全退回 1.3.0：除了把 `features.known_no_fallback`、`features.late_unconfirmed` 写成 `false`，还要用 settings 规则把 `fallback_known_s`、`fallback_late_s` 写成和 `fallback_first_s` 一样（默认 5）。只关开关的话，位置认出过的电脑仍按 `fallback_known_s`（15 秒）扫，进对局 5 分钟后仍放慢到 `fallback_late_s`（30 秒）。
+
+### 增量更新怎么下（1.3.2）
+
+云控 `update` 段：
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `mode` | `"files"` | `"files"` 逐个文件下；`"pack"` 清单里有合适的整包（包含本机要换的全部文件，不超过逐个文件要下的 3 倍）时先下整包，整包下不了再逐个文件下 |
+| `small_kb` | `1024` | 逐个文件下时，压缩后小于这么多 KB 的文件先走官网，官网不行再换别的线路；`0` = 不分大小 |
+| `prefer` | `"official"` | 大文件和整包先走哪组线路（`"official"` / `"mirrors"`）。测速不低于最快线路的 `prefer_min_share`（默认 0.5）或达到 `prefer_min_kbps` 才排第一；写 `0` 表示只要测得到速度就排第一 |
+
+- 清单、小文件都从官网拿，`mode` 和 `prefer` 只决定大文件和整包从哪来。官网流量够时 `prefer: "official"` 全走官网；流量紧时 `prefer: "mirrors"`，大文件走备用线路；备用线路每个文件都要重新握手时用 `mode: "pack"`，一次下一个整包。
+- 下到一半断了：先在同一条线路接着下（最多 3 次，每次都要下到新内容），再换下一条线路接着下。各线路上的 `.gz` 和整包应是同一份文件。续传内容不对或服务器拒绝断点（HTTP 416）时，丢掉断点，在当前线路从头试一次，再考虑换线。
+- 拿不到正确清单的线路只留作兜底，不参与大文件和整包的测速排序。
+- 1.3.1 及以前不认 `mode`、`small_kb`、`packs`，照旧逐个文件下。
+
+发版生成增量文件：`python -m lolhex.patch <程序目录> <版本> <输出目录> <上一版 manifest.json> [更早版本的 manifest.json ...]`。每给一个旧版本的清单，就检查那一版能不能增量更新，并打一个 `pack/pack-from-<旧版本>.zip`（只含变了的文件）；`pack/pack-full.zip` 总是打。整个输出目录（含 `pack/`）原样传到官网和备用线路，**`manifest.json` 最后传**。备用线路要预热时，只预热老用户会下的那个 `pack-from-<旧版本>.zip`。
 
 `features` 是应急开关：对所有认识它的版本（1.1.2 起）一起生效，不能按比例分批；新做法出问题时先关掉，修好发版后再开。
 

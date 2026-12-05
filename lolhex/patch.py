@@ -6,8 +6,11 @@
     files/<相对路径>.gz   patchable 里的文件（AramHex.exe、_internal/base_library.zip、_internal/lolhex/**）的 gzip 压缩版。
                           jsDelivr 不给下 .exe（403），压缩后就可以；SHA-256 校验的是解压后的原文件。
     files/<相对路径>      原文件，给 1.0.3（只认原文件）从 GitHub 下载用
+    pack/pack-*.zip      整包（1.3.2），清单的 packs 写大小、SHA-256、包里的文件，见 choose_pack
 下载顺序（1.3.1）：官网 → 云控配置的备用地址 → GitHub。官网能连上、测速不低于最快线路的一半就用官网
 （官网流量免费，备用线路要花钱）。1.1.7 起不再用 jsDelivr。只有官方安装包会自动更新，见 official.py。
+1.3.2：清单先问官网；压缩后小于 update.small_kb 的文件先走官网，大文件测速、按 update.prefer 排；
+同一条线路复用连接，断了接着下（Range）。update.mode="pack" 时先下一个整包，下不了再逐个文件下。
 
 程序这边：
 1. 读清单，确认版本号就是要更新到的版本（jsDelivr 有缓存，旧清单就换下一个地址）；
@@ -30,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -81,6 +85,16 @@ def sources_for(version: str) -> list[str]:
     return (first + [f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}"]
             # 分支地址兜底（1.0.3 发布时还没有 tag）；清单版本对不上会被跳过
             + [f"https://raw.githubusercontent.com/{GITHUB_REPO}/{BRANCH}"])
+
+
+def manifest_sources(version: str) -> list[str]:
+    """1.3.2：清单先问官网。清单只有几十 KB，官网上的总是最新的；123 没及时同步时也不会读到旧清单。
+    云控 features.check_official_first=false 退回 1.3.1：清单和文件用同一个顺序。"""
+    order = sources_for(version)
+    if not cloud.feature("check_official_first"):
+        return order
+    site = official_sources(version)
+    return [s for s in order if s in site] + [s for s in order if s not in site]
 
 
 SOURCES = sources_for("0")  # 只用作默认值的形状；实际按要更新到的版本取 sources_for(version)
@@ -259,8 +273,11 @@ def plan(manifest: dict, root: Path, *, before: dict | None = None) -> tuple[lis
 
 
 def download(manifest: dict, changed: list[str], root: Path, sources=SOURCES, progress=None,
-             timeout: float = 30, *, staging: Path | None = None) -> Path:
-    """下载变了的文件，逐个校验 SHA-256。prepare 提供本次独用的空目录。"""
+             timeout: float = 30, *, staging: Path | None = None, small_sources=None, small_limit: int = 0,
+             sessions: dict | None = None) -> Path:
+    """下载变了的文件，逐个校验 SHA-256。prepare 提供本次独用的空目录。
+    1.3.2：压缩后小于 small_limit 字节的文件按 small_sources 的顺序下（官网在前），其余按 sources；
+    同一条线路复用连接（sessions）；下到一半断了先在同一条线路接着下，换线路也接着下（.gz 各线路是同一份）。"""
     check_manifest(manifest, manifest.get("version"))
     legacy = staging is None
     staging = _contained_path(Path(root), STAGING) if legacy else staging
@@ -281,47 +298,103 @@ def download(manifest: dict, changed: list[str], root: Path, sources=SOURCES, pr
     def report(n_in_file):
         if progress:
             progress(min(finished + n_in_file, total), total)
-    order = list(sources)  # 线路失败后往后排，后面的文件先试别的线路
+    big = list(sources)  # 线路失败后往后排，后面的文件先试别的线路
+    small = list(small_sources) if small_sources else big
+    own = sessions is None
+    sessions = {} if own else sessions
     try:
         for rel in changed:
             want = manifest["files"][rel]
             out = _contained_path(staging, rel)
             out.parent.mkdir(parents=True, exist_ok=True)
+            order = small if small_limit and share[rel] < small_limit else big
             done, errors = False, []
             # 优先下压缩版（.gz）：jsDelivr 不给下 .exe，压缩后也更小；没有压缩版的旧清单下原文件
             suffixes = [".gz", ""] if gz else [""]
             for base in list(order):
+                answered = True
                 for suffix in suffixes:
-                    got = [0]
+                    part = _partial(out, ".gz" if suffix else "")
+                    tries = 0
+                    restarted = False
+                    while True:
+                        before = _size(part)
+                        got = [0]
 
-                    def on_bytes(n):
-                        got[0] += n
-                        report(got[0])
-                    try:
-                        _fetch_to(f"{base}/files/{rel}{suffix}", out, want, gzipped=bool(suffix),
-                                  max_raw=_raw_limit(want["size"], packed.get(rel) if suffix else None),
-                                  timeout=timeout, on_bytes=on_bytes)
-                        done = True
-                        break
-                    except (requests.RequestException, ValueError, OSError, EOFError, zlib.error) as e:
-                        errors.append(f"{base.split('/')[2]}{suffix}：{e}")
-                        if not _answered(e):
-                            break  # 连不上、超时：这条线路的原文件也不用试了，换下一条
+                        def on_bytes(n):
+                            got[0] += n
+                            report(got[0])
+                        try:
+                            _fetch_to(f"{base}/files/{rel}{suffix}", out, want, gzipped=bool(suffix),
+                                      max_raw=_raw_limit(want["size"], packed.get(rel) if suffix else None),
+                                      timeout=timeout, on_bytes=on_bytes, session=_session(sessions, base),
+                                      expect=(packed.get(rel) if suffix else want["size"]), restart=restarted)
+                            done = True
+                            break
+                        except (requests.RequestException, ValueError, OSError, EOFError, zlib.error) as e:
+                            errors.append(f"{base.split('/')[2]}{suffix}：{e}")
+                            answered = _answered(e)
+                            if before and not restarted and _resume_rejected(e):
+                                # 旧断点可能来自别的线路；拼接失败不等于当前线路没有正确的完整文件。
+                                restarted = True
+                                continue  # 当前线路从头试，保留原断点给下一条线路
+                            # 断在半路、这次又下到了新内容：同一条线路接着下，不从头来
+                            if not answered and _size(part) > before and tries < RESUME_TRIES:
+                                tries += 1
+                                log.info("%s 下到 %d 字节断了，接着下（第 %d 次）", rel, _size(part), tries)
+                                continue
+                            break
+                    if done or not answered:
+                        break  # 连不上、超时：这条线路的原文件也不用试了，换下一条（下了一半的留着，下一条接着下）
                 if done:
                     finished += share[rel]
                     break
                 order.remove(base)
                 order.append(base)
+            for suffix in (".gz", ""):
+                _partial(out, suffix).unlink(missing_ok=True)
             if not done:
                 raise NeedFullInstall(f"{rel} 下载失败：" + "；".join(errors))
             report(0)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
+    finally:
+        if own:
+            _close(sessions)
     return staging
 
 
 CHUNK = 64 * 1024
+RESUME_TRIES = 3  # 同一条线路下到一半断了，最多接着下几次（每次都要下到新内容才算）
+
+
+def _session(sessions: dict, base: str):
+    s = sessions.get(base)
+    if s is None:
+        s = sessions[base] = cloud.update_session()
+    return s
+
+
+def _close(sessions: dict) -> None:
+    for s in sessions.values():
+        try:
+            s.close()
+        except Exception:  # noqa: BLE001  关连接失败不影响更新
+            pass
+    sessions.clear()
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _partial(out: Path, suffix: str) -> Path:
+    """下载中的原始字节（压缩版就是 .gz 的字节）。断了从这里接着下，下完再解压校验。"""
+    return out.with_name(out.name + suffix + ".dl")
 
 
 def _raw_limit(size: int, packed: int | None) -> int:
@@ -330,29 +403,127 @@ def _raw_limit(size: int, packed: int | None) -> int:
 
 
 def _answered(e: Exception) -> bool:
-    """服务器有应答（404 等状态码、内容不对）。连不上、超时、5xx 不算：同一条线路换原文件也多半一样。"""
+    """服务器有应答（404 等状态码、内容不对）。连不上、超时、半路断开、5xx 不算：同一条线路换原文件也多半一样。"""
     if isinstance(e, requests.HTTPError):
         code = getattr(e.response, "status_code", 0) or 0
         return code < 500
+    if isinstance(e, requests.exceptions.ChunkedEncodingError):
+        return False  # 下到一半连接断了（IncompleteRead 等）
     return not isinstance(e, (requests.ConnectionError, requests.Timeout, OSError)) or isinstance(e, EOFError)
 
 
-def _fetch_to(url: str, out: Path, want: dict, *, gzipped: bool, max_raw: int, timeout: float, on_bytes=None) -> None:
-    """边下边解压、边算 SHA-256，直接写进暂存文件；超过大小马上停。整个文件不进内存。
-    校验不过或中途出错时删掉写了一半的文件。"""
-    part = out.with_name(out.name + ".part")
-    h = hashlib.sha256()
-    written = raw = 0
-    inflate = zlib.decompressobj(16 + zlib.MAX_WBITS) if gzipped else None
-    try:
-        with cloud.get_update(url, timeout=timeout, stream=True) as r, open(part, "wb") as f:
-            r.raise_for_status()
+def _resume_rejected(e: Exception) -> bool:
+    """断点被拒绝或拼接后的内容不对：在当前线路无断点再试一次。"""
+    if isinstance(e, requests.HTTPError):
+        return getattr(e.response, "status_code", None) == 416
+    return isinstance(e, (ValueError, EOFError, zlib.error))
+
+
+def _range_start(value: str | None) -> int | None:
+    m = re.fullmatch(r"\s*bytes\s+(\d+)-(\d+)/(\d+|\*)\s*", value or "")
+    return int(m.group(1)) if m else None
+
+
+def _fetch_raw(url: str, part: Path, *, expect: int | None, max_raw: int, timeout: float, on_bytes=None,
+               session=None) -> None:
+    """把服务器给的字节原样存进 part。part 里已经有内容就带 Range 接着下：
+    服务器回 206 且起点对得上才接在后面，回 200 就从头写。知道应有大小（expect）时核对大小。
+    半路断开（超时、连接断了）时已下的留在 part 里，由调用方决定接着下还是换线路。"""
+    have = _size(part)
+    if expect is not None:
+        if have == expect and (have or part.is_file()):
+            return
+        if have > expect:
+            part.unlink(missing_ok=True)
+            have = 0
+    # 不要服务器再压缩一遍：Range 按传输的字节算，压过一遍就对不上了
+    headers = {"Accept-Encoding": "identity"}
+    if have:
+        headers["Range"] = f"bytes={have}-"
+    n = 0
+    with cloud.get_update(url, headers=headers, timeout=timeout, stream=True, session=session) as r:
+        r.raise_for_status()
+        if have and r.status_code == 206:
+            if _range_start(r.headers.get("Content-Range")) != have:
+                raise ValueError("续传位置不对")
+            mode = "ab"
+        else:
+            if have:
+                log.info("%s 不支持接着下，从头下", url.split("/")[2])
+            have, mode = 0, "wb"
+        n = have
+        if on_bytes and have:
+            on_bytes(have)
+        with open(part, mode) as f:
             for chunk in r.iter_content(CHUNK):
-                raw += len(chunk)
-                if raw > max_raw:
+                n += len(chunk)
+                if n > max_raw or (expect is not None and n > expect):
                     raise ValueError("下载的内容比清单写的大")
+                f.write(chunk)
                 if on_bytes:
                     on_bytes(len(chunk))
+            f.flush()
+            os.fsync(f.fileno())
+    # 半路断开时 requests 会报错（ChunkedEncodingError），走不到这里；正常结束却比清单小，是服务器上的文件不对
+    if expect is not None and n < expect:
+        raise ValueError(f"下载的内容比清单写的小（{n}/{expect} 字节）")
+
+
+def _fetch_checked(url: str, part: Path, accept, *, expect: int | None, max_raw: int,
+                   timeout: float, on_bytes=None, session=None, restart: bool = False) -> None:
+    """先保留旧断点，再试当前应答。HTTP 错误、校验失败或从头试失败都不能毁掉旧断点。"""
+    before = _size(part)
+    trial = part
+    if before:
+        fd, name = tempfile.mkstemp(prefix=".resume-", suffix=".dl", dir=part.parent)
+        os.close(fd)
+        trial = Path(name)
+    try:
+        if before and not restart:
+            # 206 会追加，200 会覆盖。两者都只改临时副本，直到验完或真有续传进展。
+            shutil.copyfile(part, trial)
+        _fetch_raw(url, trial, expect=expect, max_raw=max_raw, timeout=timeout,
+                   on_bytes=on_bytes, session=session)
+        accept(trial)
+    except Exception as e:
+        if trial == part:
+            if _answered(e):
+                part.unlink(missing_ok=True)
+        elif not restart and not _answered(e) and _size(trial) > before:
+            # 真续传断开才接纳新进度；忽略 Range 并重发了一份不同内容的线路不能改写旧前缀。
+            with part.open("rb") as old, trial.open("rb") as new:
+                same_prefix = all(new.read(len(chunk)) == chunk for chunk in iter(lambda: old.read(CHUNK), b""))
+            if same_prefix:
+                os.replace(trial, part)
+        raise
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    else:
+        part.unlink(missing_ok=True)
+    finally:
+        if trial != part:
+            trial.unlink(missing_ok=True)
+
+
+def _fetch_to(url: str, out: Path, want: dict, *, gzipped: bool, max_raw: int, timeout: float, on_bytes=None,
+              session=None, expect: int | None = None, restart: bool = False) -> None:
+    """下载后边解压边校验，不把整个文件放进内存。"""
+    part = _partial(out, ".gz" if gzipped else "")
+    _fetch_checked(url, part, lambda trial: _unpack(trial, out, want, gzipped=gzipped),
+                   expect=expect, max_raw=max_raw, timeout=timeout, on_bytes=on_bytes,
+                   session=session, restart=restart)
+
+
+def _unpack(src: Path, out: Path, want: dict, *, gzipped: bool) -> None:
+    """把下好的字节解压（.gz）或原样写成 out，限大小、核对 SHA-256。不对就删掉，抛 ValueError。"""
+    tmp = out.with_name(out.name + ".part")
+    h = hashlib.sha256()
+    written = 0
+    inflate = zlib.decompressobj(16 + zlib.MAX_WBITS) if gzipped else None
+    try:
+        with open(src, "rb") as s, open(tmp, "wb") as f:
+            for chunk in iter(lambda: s.read(CHUNK), b""):
                 data = inflate.decompress(chunk, want["size"] + 1 - written) if inflate else chunk
                 if inflate and inflate.unconsumed_tail:
                     raise ValueError("解压后比清单写的大")
@@ -373,10 +544,149 @@ def _fetch_to(url: str, out: Path, want: dict, *, gzipped: bool, max_raw: int, t
             os.fsync(f.fileno())
         if written != want["size"] or h.hexdigest() != want["sha256"]:
             raise ValueError("校验不对")
-        os.replace(part, out)
+        os.replace(tmp, out)
     except BaseException:
-        part.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
         raise
+
+
+# 整包（1.3.2）：发版时把可增量的文件打成 zip 放在 <版本>/pack/ 下，清单的 packs 写每个包的大小、SHA-256、
+# 包里有哪些文件。pack-full.zip 是全部可增量文件，pack-from-<旧版本>.zip 只有相对那一版变了的。
+# 123 这类线路每个文件都要重新握手、冷门文件首字节慢，一个整包只握手一次、预热一个文件就够；下到一半断了接着下。
+# 1.3.1 及以前不认 packs，照旧逐个文件下。
+PACK_DIR = "pack"
+PACK_MAX_RATIO = 3  # 整包比逐个文件要下的（压缩后）多出这么多倍就不用整包
+_PACK_NAME = re.compile(r"pack-[0-9A-Za-z][0-9A-Za-z.\-]*\.zip")
+
+
+def choose_pack(manifest: dict, changed: list[str]) -> tuple[str, dict] | None:
+    """挑包含全部要换的文件、最小的那个整包；没有合适的返回 None。清单里写错的整包跳过，不影响逐个文件下。"""
+    packs = manifest.get("packs")
+    if not changed or not isinstance(packs, dict):
+        return None
+    packed = manifest.get("packed") or {}
+    need = sum(packed.get(rel) or manifest["files"][rel]["size"] for rel in changed)
+    best = None
+    for name, p in packs.items():
+        if not (isinstance(name, str) and _PACK_NAME.fullmatch(name) and isinstance(p, dict)
+                and type(p.get("size")) is int and p["size"] > 0 and isinstance(p.get("sha256"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", p["sha256"]) and isinstance(p.get("files"), list)):
+            continue
+        if not set(changed) <= {rel for rel in p["files"] if isinstance(rel, str)}:
+            continue
+        if p["size"] > need * PACK_MAX_RATIO + (1 << 20):
+            continue
+        if best is None or p["size"] < best[1]["size"]:
+            best = (name, p)
+    return best
+
+
+def download_pack(manifest: dict, changed: list[str], name: str, info: dict, sources, staging: Path,
+                  progress=None, timeout: float = 30, *, sessions: dict | None = None) -> None:
+    """下整包到暂存目录（断了在同一条线路接着下，换线路也接着下），核对整包的 SHA-256，
+    再从包里取出要换的文件、逐个核对大小和 SHA-256，放进暂存目录。失败抛异常，暂存目录里可能留着取出了一半的文件。"""
+    holder = _contained_path(staging, STAGE_ROOT)  # 清单里的相对路径不会以它开头（_relative_path 拦着），不会混
+    holder.mkdir(exist_ok=True)
+    zpath = holder / name
+    part = _partial(zpath, "")
+    total = info["size"]
+    errors: list[str] = []
+    own = sessions is None
+    sessions = {} if own else sessions
+
+    def report(n):
+        if progress:
+            progress(min(n, total), total)
+    def accept(trial):
+        if sha256_file(trial) != info["sha256"]:
+            raise ValueError("整包校验不对")
+        os.replace(trial, zpath)
+
+    try:
+        ok = False
+        for base in list(sources):
+            tries = 0
+            restarted = False
+            while True:
+                before = _size(part)
+                got = [0]
+
+                def on_bytes(n):
+                    got[0] += n
+                    report(got[0])
+                try:
+                    _fetch_checked(f"{base}/{PACK_DIR}/{name}", part, accept, expect=total, max_raw=total,
+                                   timeout=timeout, on_bytes=on_bytes, session=_session(sessions, base),
+                                   restart=restarted)
+                except (requests.RequestException, ValueError, OSError) as e:
+                    errors.append(f"{base.split('/')[2]}：{e}")
+                    if _answered(e):
+                        if before and not restarted and _resume_rejected(e):
+                            restarted = True
+                            continue
+                        break
+                    if _size(part) > before and tries < RESUME_TRIES:
+                        tries += 1
+                        log.info("整包下到 %d 字节断了，接着下（第 %d 次）", _size(part), tries)
+                        continue
+                    break
+                ok = True
+                break
+            if ok:
+                break
+        if not ok:
+            raise NeedFullInstall("整包下载失败：" + "；".join(errors))
+        with zipfile.ZipFile(zpath) as zf:
+            for rel in changed:
+                want = manifest["files"][rel]
+                try:
+                    member = zf.getinfo(rel)
+                except KeyError:
+                    raise ValueError(f"整包里没有 {rel}") from None
+                if member.file_size != want["size"]:
+                    raise ValueError(f"整包里的 {rel} 大小不对")
+                out = _contained_path(staging, rel)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                _extract(zf, member, out, want)
+        report(total)
+    finally:
+        shutil.rmtree(holder, ignore_errors=True)
+        if own:
+            _close(sessions)
+
+
+def _extract(zf: zipfile.ZipFile, member: zipfile.ZipInfo, out: Path, want: dict) -> None:
+    tmp = out.with_name(out.name + ".part")
+    h = hashlib.sha256()
+    written = 0
+    try:
+        with zf.open(member) as s, open(tmp, "wb") as f:
+            for chunk in iter(lambda: s.read(CHUNK), b""):
+                written += len(chunk)
+                if written > want["size"]:
+                    raise ValueError("解压后比清单写的大")
+                h.update(chunk)
+                f.write(chunk)
+            f.flush()
+            os.fsync(f.fileno())
+        if written != want["size"] or h.hexdigest() != want["sha256"]:
+            raise ValueError(f"整包里的 {member.filename} 校验不对")
+        os.replace(tmp, out)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def write_pack(root: Path, rels: list[str], dst: Path) -> None:
+    """发版用：把文件按固定顺序、固定时间打成 zip。同样的文件打出来的包逐字节一样（官网和 123 上是同一份，才能跨线路接着下）。"""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(dst, "w") as zf:
+        for rel in sorted(rels):
+            zi = zipfile.ZipInfo(rel, date_time=(1980, 1, 1, 0, 0, 0))
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.create_system = 0
+            zi.external_attr = 0
+            zf.writestr(zi, (Path(root) / rel).read_bytes(), compresslevel=9)
 
 
 def _validate_prepared(prepared: PreparedPatch, q) -> list[str]:
@@ -719,13 +1029,13 @@ def probe_file(manifest: dict, changed: list[str]) -> str:
 
 
 def rank_by_speed(sources: list[str], rel: str, sample: int = 256 * 1024, timeout: float = 6,
-                  prefer=(), share: float = OFFICIAL_MIN_SHARE, min_kbps: float = 0) -> list[str]:
+                  prefer=(), share: float = OFFICIAL_MIN_SHARE, min_kbps: float = 0, under: str = "files/") -> list[str]:
     """几条线路同时下载同一个文件的前 256KB，按速度从快到慢排。连不上的排最后。
     国内实测：GitHub 32KB/s，jsDelivr 的 gcore 节点 207KB/s——不能"GitHub 能连上就一直用它"。
     prefer（云控指定的那组，默认官网）里最快的一条能连上、且不算太慢（不低于最快线路的 share，
     或者 min_kbps 大于 0 时达到 min_kbps KB/s），就把它排第一。测出 0 的线路不会因为指定而排第一，
     但仍留在末尾兜底（前面的都下载失败时再试）；全都测出 0 时保持原来的顺序。
-    要下载的不到 RANK_MIN_BYTES 时根本不测速，直接用拿到清单的线路（见 prepare）。"""
+    要下载的不到 RANK_MIN_BYTES 时根本不测速（见 prepare）。under 是测速文件所在的子目录（整包是 "pack/"）。"""
     import time
     from concurrent.futures import ThreadPoolExecutor
 
@@ -733,7 +1043,7 @@ def rank_by_speed(sources: list[str], rel: str, sample: int = 256 * 1024, timeou
         start = time.monotonic()
         got = 0
         try:
-            with cloud.get_update(f"{base}/files/{rel}", headers={"Range": f"bytes=0-{sample - 1}"},
+            with cloud.get_update(f"{base}/{under}{rel}", headers={"Range": f"bytes=0-{sample - 1}"},
                                   timeout=timeout, stream=True) as r:
                 if r.status_code not in (200, 206):
                     return 0.0
@@ -785,7 +1095,10 @@ def _check_writable(root: Path) -> None:
 
 def prepare(version: str, progress=None, root: Path | None = None, sources=None,
             phase=None) -> PreparedPatch:
-    """查清单、比较、下载。返回与本次暂存及下载前文件状态绑定的计划。"""
+    """查清单、比较、下载。返回与本次暂存及下载前文件状态绑定的计划。
+    1.3.2：清单先问官网（manifest_sources）；云控 update.mode="pack" 且清单里有合适的整包时先下整包，
+    整包下不了再逐个文件下；逐个文件下时小文件先走官网（update.small_kb），大文件测速、按 update.prefer 排。"""
+    given = sources
     sources = sources or sources_for(version)
     root = root or install_root()
     if root is None:
@@ -800,7 +1113,8 @@ def prepare(version: str, progress=None, root: Path | None = None, sources=None,
     _check_writable(root)  # 下载前就查，不让玩家白等，也不误报成下载失败
     say = phase or (lambda text: None)  # 界面显示当前在做什么
     say("检查更新文件…")
-    manifest, base = fetch_manifest(version, sources)
+    asked = list(given or manifest_sources(version))
+    manifest, base = fetch_manifest(version, asked)
     say("比对本机文件…")
     before: dict[str, str | None] = {}
     changed, stale = plan(manifest, root, before=before)
@@ -810,24 +1124,66 @@ def prepare(version: str, progress=None, root: Path | None = None, sources=None,
     log.info("增量更新到 %s：%d 个文件要换（%.1f MB），清单来自 %s", version, len(changed),
              sum(manifest["files"][r]["size"] for r in changed) / 1e6, base)
     say("下载更新…")
-    order = [base] + [s for s in sources if s != base]
-    size = sum(manifest["files"][r]["size"] for r in changed)
-    if len(order) > 1 and changed and size >= RANK_MIN_BYTES:  # 小更新直接用拿到清单的线路，测速反而更慢
-        say("挑选最快的下载线路…")
-        order = rank_by_speed(order, probe_file(manifest, changed), prefer=preferred_sources(version),
-                              share=cloud.update_prefer_share(), min_kbps=cloud.update_prefer_kbps())
+    # 清单没拿到（连不上、版本是旧的）的线路排到最后；其余按 prefer 的顺序（不再跟着拿到清单的那条线路走）
+    failed = asked[:asked.index(base)] if base in asked else []
+    order = [s for s in sources if s not in failed] + [s for s in failed if s in sources]
+    if base not in order:
+        order.insert(0, base)
+
+    def rank_download(rel, **probe_options):
+        # 文件测速成功只说明这条线路能给出字节，不代表它提供的是当前版本。
+        eligible = [s for s in order if s not in failed]
+        delayed = [s for s in order if s in failed]
+        if len(eligible) > 1:
+            eligible = rank_by_speed(eligible, rel, prefer=preferred_sources(version), share=cloud.update_prefer_share(),
+                                     min_kbps=cloud.update_prefer_kbps(), **probe_options)
+        return eligible + delayed
+
+    small_limit = cloud.update_small_kb() * 1024
+    site = set(official_sources(version)) - set(failed)  # 官网连清单都没给的，小文件也不先找它
+    small = [s for s in order if s in site] + [s for s in order if s not in site]  # 小文件官网在前
+    gz = manifest.get("encoding") == "gzip"
+    packed = manifest.get("packed") or {}
+    big = [r for r in changed if not small_limit or (packed.get(r) if gz and packed.get(r)
+                                                      else manifest["files"][r]["size"]) >= small_limit]
+    pick = choose_pack(manifest, changed) if cloud.update_mode() == "pack" else None
     cache = _contained_path(root, STAGE_ROOT)
     try:
         cache.mkdir(exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix="p-", dir=cache))
     except OSError as e:
         raise NotWritable(str(e)) from e
+    sessions: dict = {}
     try:
-        download(manifest, changed, root, order, progress, staging=staging)
+        if pick:
+            name, info = pick
+            porder = order
+            if len(order) > 1:
+                say("挑选最快的下载线路…")
+                porder = rank_download(name, under=PACK_DIR + "/")
+            log.info("下整包 %s（%.1f MB）", name, info["size"] / 1e6)
+            say("下载更新包…")
+            try:
+                download_pack(manifest, changed, name, info, porder, staging, progress, sessions=sessions)
+            except Exception as e:  # noqa: BLE001  整包不行就逐个文件下，不让玩家去下完整安装包
+                log.warning("整包下载失败，改成逐个文件下：%s", e)
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir()
+                pick = None
+                say("下载更新…")
+        if not pick:
+            size = sum(manifest["files"][r]["size"] for r in big)
+            if len(order) > 1 and big and size >= RANK_MIN_BYTES:  # 小更新不测速，测速反而更慢
+                say("挑选最快的下载线路…")
+                order = rank_download(probe_file(manifest, big))
+            download(manifest, changed, root, order, progress, staging=staging, small_sources=small,
+                     small_limit=small_limit, sessions=sessions)
         expected = {rel: manifest["files"][rel]["sha256"] for rel in changed}
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
+    finally:
+        _close(sessions)
     return PreparedPatch(root, version, changed, stale, staging, before, expected)
 
 
@@ -847,16 +1203,18 @@ def blockers(previous: dict, current: dict) -> list[str]:
 
 
 def main(argv=None) -> int:
-    """发版用：python -m lolhex.patch <程序目录> <版本> <输出目录> [上一版的 manifest.json]，生成 updates 分支的内容。
-    给了上一版的清单就检查老用户能不能增量更新，不能就不生成。"""
+    """发版用：python -m lolhex.patch <程序目录> <版本> <输出目录> [旧版本的 manifest.json ...]，生成 updates 分支的内容。
+    给了旧版本的清单就检查那一版的老用户能不能增量更新，不能就不生成；每个旧版本再打一个只含变了的文件的整包
+    pack/pack-from-<旧版本>.zip（1.3.2）。pack/pack-full.zip 总是打，含全部可增量文件。"""
     argv = sys.argv[1:] if argv is None else argv
     root, version, out = Path(argv[0]), argv[1], Path(argv[2])
     if "-test." not in version and (root / "debug.txt").exists():
         raise SystemExit("正式版的程序目录里有 debug.txt（测试包的调试开关），重新打包再生成增量更新文件")
-    if len(argv) > 3:
-        stopped = blockers(json.loads(Path(argv[3]).read_text(encoding="utf-8")), build_manifest(root, version))
+    previous = [json.loads(Path(a).read_text(encoding="utf-8")) for a in argv[3:]]
+    for prev in previous:
+        stopped = blockers(prev, build_manifest(root, version))
         if stopped:
-            raise SystemExit("上一版不能增量更新到这一版：\n  " + "\n  ".join(stopped))
+            raise SystemExit(f"{prev.get('version')} 不能增量更新到这一版：\n  " + "\n  ".join(stopped))
     m = {**build_manifest(root, version), "encoding": "gzip"}
     shutil.rmtree(out, ignore_errors=True)
     packed = 0
@@ -870,10 +1228,25 @@ def main(argv=None) -> int:
         dst.with_name(dst.name + ".gz").write_bytes(gz)
         m.setdefault("packed", {})[rel] = len(gz)  # 压缩后大小：程序据此算下载进度
         packed += len(gz)
+    packs = {"pack-full.zip": list(m["patchable"])}
+    for prev in previous:
+        old = {rel: (f or {}).get("sha256") for rel, f in (prev.get("files") or {}).items()}
+        diff = [rel for rel in m["patchable"] if old.get(rel) != m["files"][rel]["sha256"]]
+        name = f"pack-from-{prev.get('version')}.zip"
+        if not _PACK_NAME.fullmatch(name):
+            raise SystemExit(f"旧版本号不能用在整包文件名里：{prev.get('version')!r}")
+        if diff:
+            packs[name] = diff
+    for name, rels in packs.items():
+        dst = out / PACK_DIR / name
+        write_pack(root, rels, dst)
+        m.setdefault("packs", {})[name] = {"size": dst.stat().st_size, "sha256": sha256_file(dst), "files": sorted(rels)}
     (out / "manifest.json").write_text(json.dumps(m, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
                                        encoding="utf-8")
     size = sum(m["files"][r]["size"] for r in m["patchable"])
     print(f"updates 分支内容：{len(m['patchable'])} 个文件，原始 {size / 1e6:.1f} MB，压缩后 {packed / 1e6:.1f} MB → {out}")
+    for name, p in m["packs"].items():
+        print(f"  整包 {PACK_DIR}/{name}：{len(p['files'])} 个文件，{p['size'] / 1e6:.1f} MB")
     return 0
 
 

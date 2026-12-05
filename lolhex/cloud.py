@@ -152,9 +152,17 @@ class _UpdateSession(requests.Session):
             prepared_request.headers.pop(_INSTALL_ID_HEADER, None)
 
 
-def get_update(url: str, *, headers: dict | None = None, **kwargs) -> requests.Response:
-    """发更新请求，跨源跳转时移除匿名编号。"""
+def update_session() -> requests.Session:
+    """下载更新用的连接池（1.3.2）：同一条线路的多个文件复用连接，不用每个文件都重新握手。"""
+    return _UpdateSession()
+
+
+def get_update(url: str, *, headers: dict | None = None, session: requests.Session | None = None,
+               **kwargs) -> requests.Response:
+    """发更新请求，跨源跳转时移除匿名编号。给了 session（update_session()）就用它的连接池。"""
     request_headers = update_headers(url, **(headers or {}))
+    if session is not None:
+        return session.get(url, headers=request_headers, **kwargs)
     if _INSTALL_ID_HEADER in request_headers:
         with _UpdateSession() as session:
             return session.get(url, headers=request_headers, **kwargs)
@@ -415,6 +423,18 @@ def update_prefer_share() -> float:
 def update_prefer_kbps() -> float:
     """指定线路达到这么多 KB/s 也算不慢（0 = 不看，最多 100000）。"""
     return max(0.0, min(100000.0, _num((get().get("update") or {}).get("prefer_min_kbps", 0), 0)))
+
+
+def update_mode() -> str:
+    """增量更新怎么下（1.3.2）："files" 逐个文件下；"pack" 先下一个整包（清单里有合适的才用），
+    整包下不了再逐个文件下。写错按 "files"。"""
+    v = str((get().get("update") or {}).get("mode") or "files").strip().lower()
+    return v if v in ("files", "pack") else "files"
+
+
+def update_small_kb() -> int:
+    """逐个文件下载时，压缩后小于这么多 KB 的文件先走官网（1.3.2，默认 1024）。0 = 不分大小，都按测速和 prefer 排。"""
+    return int(max(0.0, min(102400.0, _num((get().get("update") or {}).get("small_kb", 1024), 1024))))
 
 
 def bucket(install_id: str | None) -> int:
