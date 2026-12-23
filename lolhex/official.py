@@ -6,6 +6,7 @@
 
 模块要提供（API = 2）：
     sites() -> 官网地址列表
+    site_catalog() -> {站点代号: 受信地址}（可选）。只供助手按用途选路，不能替换官网链接。
     urls(kind, sites, version) -> 公开更新的地址；kind：latest / update。这两种不要凭证，老版本、装坏的也能更新
     resource(kind, name, sites, *, method, body, byte_range, etag, timeout) -> (状态码, 内容, 响应头)
         kind：config / data / official / logs / rank。连接、凭证、换线路都在模块里，timeout 是整次调用的总秒数。
@@ -77,6 +78,12 @@ def sites() -> list[str]:
     return list(_impl.sites()) if _impl else []
 
 
+def site_catalog() -> dict[str, str] | None:
+    """支持助手分流的模块给出内置站点表；旧模块或源码版没有这个接口。"""
+    catalog = getattr(_impl, "site_catalog", None)
+    return dict(catalog()) if catalog else None
+
+
 def urls(kind: str, site_list: list[str], version: str = "") -> list[str]:
     """公开更新的地址（latest / update）。"""
     return list(_impl.urls(kind, site_list, version)) if _impl else []
@@ -119,12 +126,13 @@ def resource(kind: str, name: str, site_list: list[str], *, method: str = "GET",
     return r
 
 
-def download(kind: str, name: str, site_list: list[str], on_bytes=None, maximum: int | None = None) -> bytes:
+def download(kind: str, name: str, site_list: list[str] | tuple[str, ...], on_bytes=None, maximum: int | None = None) -> bytes:
     """分段取一个文件。文件中途换了或长度对不上就报错；内容对不对由调用方按清单核对。"""
     out, total = bytearray(), None
+    sites = list(site_list)
     while total is None or len(out) < total:
         first, last = len(out), len(out) + CHUNK - 1
-        r = resource(kind, name, site_list, byte_range=f"bytes={first}-{last}", timeout=CHUNK_TIMEOUT)
+        r = resource(kind, name, sites, byte_range=f"bytes={first}-{last}", timeout=CHUNK_TIMEOUT)
         r.raise_for_status()
         m = _CONTENT_RANGE.fullmatch(r.headers.get("Content-Range", ""))
         start, end, size = map(int, m.groups()) if m else (0, 0, 0)
@@ -134,6 +142,12 @@ def download(kind: str, name: str, site_list: list[str], on_bytes=None, maximum:
         total = size
         if maximum is not None and total > maximum:
             raise requests.exceptions.ContentDecodingError(f"文件超过大小上限：{kind}/{name}")
+        # 新模块仅由本机返回所用线路下标。首段选定后不再混用其它站点的分段。
+        route = r.headers.get("X-Route-Index")
+        if route is not None:
+            if not re.fullmatch(r"[0-9]{1,3}", route) or int(route) >= len(sites):
+                raise requests.exceptions.ContentDecodingError(f"分段线路对不上：{kind}/{name}")
+            sites = [sites[int(route)]]
         out += r.content
         if on_bytes:
             on_bytes(len(r.content))

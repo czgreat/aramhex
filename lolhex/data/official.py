@@ -33,6 +33,11 @@ STATIC = Path(__file__).with_name("static_bundled.json")
 HEROES = Path(__file__).with_name("hero_bundled.json")
 
 
+# 只有两份文件同时与已发布资料匹配，才可跳过同版本的重复下载。
+BUNDLED_REVISION = 16
+BUNDLED_SHA256 = "8355d283a33cd2845b64dce5a6cd881028ae973a449ecd7e319e6ad69d051cfb"
+
+
 class OfficialDataError(ValueError):
     pass
 
@@ -305,7 +310,7 @@ class ManagedOfficial:
         self.root = Path(root)
         self.minutes = minutes or cloud.official_minutes
         self.sources = sources or (lambda: list(dict.fromkeys(
-            cloud.mirrors("official") + official.sources("official"))))
+            official.sources("official") + cloud.mirrors("official"))))
         self.hold = hold or (lambda: False)
         self.clock = clock
         self.session = session or requests.Session()
@@ -317,12 +322,13 @@ class ManagedOfficial:
         self._failed_at: float | None = None
         self._pending: tuple[str, OfficialSnapshot] | None = None
         self.activation_guard = nullcontext
-        payload = check_payload({"static": _json(Path(static_path).read_bytes()),
-                                 "heroes": _json(Path(heroes_path).read_bytes())})
+        static, heroes = Path(static_path).read_bytes(), Path(heroes_path).read_bytes()
+        payload = check_payload({"static": _json(static), "heroes": _json(heroes)})
+        self._bundled_revision = BUNDLED_REVISION if hashlib.sha256(static + heroes).hexdigest() == BUNDLED_SHA256 else 0
         self._bundled_hero_ids = frozenset(payload["heroes"]["heroes"])
         self._bundled_floor = (_version(payload["static"]["patch"]), payload["static"]["generated"])
         self.snapshot = OfficialSnapshot(payload["static"], payload["heroes"]["heroes"],
-                                         {"revision": 0, "patch": payload["static"]["patch"],
+                                         {"revision": self._bundled_revision, "patch": payload["static"]["patch"],
                                           "source_date": payload["static"]["generated"]}, "bundled",
                                          core_release(payload))
         active = self._load_pointer("active.json")
@@ -355,6 +361,8 @@ class ManagedOfficial:
                 raise OfficialDataError("本地官方资料指针无效")
             dest = self.root / "revisions" / folder
             manifest = check_manifest(_json((dest / "manifest.json").read_bytes()), __version__)
+            if manifest["revision"] <= self._bundled_revision:
+                return None
             payload = _unpack((dest / "package.gz").read_bytes(), manifest)
             self._check_hero_coverage(payload)
             snapshot = self._snapshot(payload, manifest)
@@ -415,10 +423,14 @@ class ManagedOfficial:
         wait = min(minutes, 10) if failed else minutes
         return max(0.0, since + wait * 60 - now)
 
-    def _get(self, url: str, maximum: int) -> bytes:
+    def _get(self, url: str, maximum: int, sites_snapshot: tuple[str, ...] | None = None) -> bytes:
         if official.is_resource(url):
             kind, name = official.split(url)
-            return official.download(kind, name, cloud.sites(), maximum=maximum)
+            order = cloud.assistant_sites(kind) if sites_snapshot is None else sites_snapshot
+            return official.download(kind, name, order, maximum=maximum)
+        # 上一轮留下的备用地址可能在取清单期间已被停用。
+        if cloud.single_site("official"):
+            raise OfficialDataError("资料备用线路已停用")
         response = self.session.get(url, timeout=(5, 15), stream=True, allow_redirects=False,
                                     headers=cloud.headers())
         try:
@@ -509,9 +521,10 @@ class ManagedOfficial:
             if not minutes or not sources:
                 return changed
             checked_at = self.clock()
+            sites = tuple(cloud.assistant_sites("official"))
             for base in sources:
                 try:
-                    manifest = check_manifest(_json(self._get(base + "/latest.json", MAX_MANIFEST)), __version__)
+                    manifest = check_manifest(_json(self._get(base + "/latest.json", MAX_MANIFEST, sites)), __version__)
                     if not self._newer(manifest):
                         self._record_check(checked_at, sources)
                         self.last_error = None
@@ -519,7 +532,7 @@ class ManagedOfficial:
                     if self._pending and self._pending[1].manifest == manifest:
                         self._record_check(checked_at, sources)
                         return changed or self._activate()
-                    raw = self._get(base + "/" + manifest["package"]["path"], manifest["package"]["size"])
+                    raw = self._get(base + "/" + manifest["package"]["path"], manifest["package"]["size"], sites)
                     payload = _unpack(raw, manifest)
                     self._check_hero_coverage(payload)
                     folder = f"{manifest['revision']}-{manifest['package']['sha256'][:12]}"

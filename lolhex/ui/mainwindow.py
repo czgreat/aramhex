@@ -870,7 +870,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "overlay"):
             self.overlay.apply_bg()  # 云控 features.overlay_bg 开关变了：详情的背景、按钮跟着变
         try:
-            logupload.apply_verbose(self.engine.settings, cfg)
+            logupload.apply_verbose(self.engine.settings, cloud.get())  # 延迟提示不能重新开启已撤回的详细日志
         except Exception:
             logging.getLogger(__name__).exception("远程详细日志出错")
         try:

@@ -90,9 +90,21 @@ def augment_matcher(store, settings) -> NameMatcher:
         if aid in names:
             n = names[aid]
             names[aid] = (n if isinstance(n, list) else [n]) + extra
-    return NameMatcher(names, settings.match_threshold, min_margin=6.0,
-                       trad=None if foreign else i18n.trad_chars(), trad_skip=i18n.trad_skip(),
-                       exact_aliases=None if foreign else exact_aliases())
+    matcher = NameMatcher(names, settings.match_threshold, min_margin=6.0,
+                          trad=None if foreign else i18n.trad_chars(), trad_skip=i18n.trad_skip(),
+                          exact_aliases=None if foreign else exact_aliases())
+    if not foreign and settings.game_lang == "zh_CN":
+        # 只作为标题定向重读的提示，不能加入通用匹配表。云控给同一 ID 定了别名时让它接管。
+        overrides = cloud.get()["augments"]["aliases"]
+        for name, fragments in (
+            ("渴血", ("血", "漫血")), ("夺金", ("金",)), ("大力", ("大", "大カ")),
+            ("易损", ("易", "易报")), ("反冲", ("反",)), ("冰寒", ("冰寨", "冰赛")),
+            ("尤里卡", ("光里卡",)),
+        ):
+            aid = matcher.exact(name)
+            if aid and aid not in overrides:
+                matcher.title_retries.update(dict.fromkeys(fragments, name))
+    return matcher
 
 
 _MEMORY_TEXT = ("bad allocation", "bad_alloc", "unable to allocate", "failed to allocate", "out of memory")
@@ -132,9 +144,31 @@ def rank_grade(rank, total) -> str | None:
 
 def _unread(offer: dict, i: int) -> str:
     """日志里没认出的卡：带上 OCR 读到的原文（截短），方便查是哪个海克斯名对不上。"""
+    pending = offer.get("pending_columns") or ()
+    if i < len(pending) and pending[i]:
+        return "待确认"
+    rejected = offer.get("color_rejected") or ()
+    if i < len(rejected) and rejected[i]:
+        return "颜色拒绝"
     texts = offer.get("texts") or []
     text = " ".join(str(texts[i]).split())[:16] if i < len(texts) and texts[i] else ""
     return f"未识别「{text}」" if text else "未识别"
+
+
+def _slot_log(offer: dict, i: int, slot: dict) -> str:
+    """待确认时旧 ID 仅供跟踪用，不把已经隐藏的旧分数当成新卡的评分。"""
+    pending = offer.get("pending_columns") or ()
+    if i < len(pending) and pending[i]:
+        return "换牌待确认" if slot.get("augment_id") else "待确认"
+    rejected = offer.get("color_rejected") or ()
+    if i < len(rejected) and rejected[i] and slot.get("augment_id"):
+        return "颜色拒绝（保留上次结果）"
+    label = slot.get("name") or _unread(offer, i)
+    if slot.get("name") and slot["verdict"] in ("nodata", "unknown"):
+        label += "（无统计）"
+    return (f"{label} {slot['verdict']}"
+            + (f" {slot['score']:+.1f}" if slot.get("score") is not None else "")
+            + (f"（{slot['basis']}）" if slot.get("basis") else ""))
 
 
 class Engine:
@@ -640,6 +674,14 @@ class Engine:
         factor = getattr(self.settings, "auto_idle_factor", Settings.auto_idle_factor)
         return min(AUTO_IDLE_MAX_MS, cpu * factor) if cpu and factor > 0 else 0.0
 
+    def _idle_guard(self, visible: bool, since_hit: float) -> bool:
+        """空闲时自动省读字。保留原云控强制开关，选卡和刚选完的一段时间不降频。"""
+        if "idle_ocr_guard" in getattr(self.settings, "forced", {}):
+            return self.settings.idle_ocr_guard is True
+        return (getattr(self.settings, "idle_ocr_guard", False) is True or
+                (not visible and since_hit > getattr(self.settings, "active_hold_s", Settings.active_hold_s)
+                 and cloud.feature("idle_title_probe")))
+
     def _track_read_cpu(self, det) -> None:
         """标题条这次真的认了字（不是用缓存）：更新每次认字 CPU 时间的滑动平均。"""
         c = getattr(det, "cost", None) or {}
@@ -859,7 +901,6 @@ class Engine:
                     rarities={aid: a.get("rarity") for aid, a in self.store.augments.items()})
             det = self._detector
             det.color_check = getattr(self.settings, "color_check", "log")
-            det.idle_ocr_guard = getattr(self.settings, "idle_ocr_guard", False) is True
             det.recheck_seconds = getattr(self.settings, "recheck_seconds", Settings.recheck_seconds)
             det.pending_seconds = getattr(self.settings, "pending_seconds", Settings.pending_seconds)
             det.low_match_reads = getattr(self.settings, "low_match_reads", Settings.low_match_reads)
@@ -874,6 +915,7 @@ class Engine:
             forced = self._rescan.is_set()
             self._rescan.clear()
             offer, ran = None, False
+            full_done = False
             self._scan_discarded = False
             try:
                 if det.calibrated_for(rect.width, rect.height) and not forced and verify_layout:
@@ -882,10 +924,12 @@ class Engine:
                     verify_layout = False
                     last_full = now
                     offer = self._observed_scan(det, rect, full=True, reason="layout", hwnd=hwnd)
+                    full_done = True
                     ran = offer is not None
                 elif det.calibrated_for(rect.width, rect.height) and not forced:
                     if now - last_strip >= self._strip_step(visible, now - last_hit):
                         last_strip = now
+                        det.idle_ocr_guard = self._idle_guard(visible, now - last_hit)
                         offer = self._observed_scan(det, rect, full=False, reason="titles", hwnd=hwnd)
                         ran = True
                         self._track_read_cpu(det)
@@ -928,6 +972,7 @@ class Engine:
                             garbled_n += 1
                             started = time.monotonic()
                             offer = self._observed_scan(det, rect, full=True, reason="garbled", hwnd=hwnd)
+                            full_done = True
                             next_full = self._full_gap_end(started)
                         elif idle and getattr(det, "non_offer_screen", False):
                             # 属性碎片界面：不是三选一，也不是定位错了。整块扫描只会读出一样的碎片名
@@ -937,6 +982,7 @@ class Engine:
                             last_full = now
                             started = time.monotonic()
                             offer = self._observed_scan(det, rect, full=True, reason="fallback", hwnd=hwnd)
+                            full_done = True
                             next_full = self._full_gap_end(started)
                         elif idle and proven is None and hasattr(det, "alternate_count"):
                             # 1.2.0：这局还没认出，本机三张、四张都认出过：下次换另一种张数的位置读标题条
@@ -979,6 +1025,10 @@ class Engine:
                             self._on_offer(None)
                 except Exception:
                     log.exception("三选一评估异常")
+            # 慢整扫期间可能已出卡。标题检查已到期就回循环核对窗口和新画面，免去额外 100ms。
+            if (full_done and offer is None and not self._scan_discarded and cloud.feature("slow_scan_resume")
+                    and time.monotonic() - now >= self._strip_step(visible, now - last_hit)):
+                continue
             self._stop.wait(0.1)
 
     def _scan_invalid_reason(self, context) -> str | None:
@@ -1101,6 +1151,8 @@ class Engine:
             log.info("这局空闲检查：像素检查=%d 跳过读字=%d 检查异常=%d 碎片界面=%d 只读一列没字=%d",
                      c.get("idle_probe", 0), c.get("idle_skipped", 0), c.get("idle_probe_errors", 0),
                      c.get("non_offer", 0), c.get("probe_skip", 0))
+            if c.get("title_retry"):
+                log.info("这局短标题重读：次数=%d 完整匹配=%d", c["title_retry"], c.get("title_recovered", 0))
         det.cost = dict.fromkeys(c, 0)
 
     SHOTS_KEEP = 3
@@ -1170,7 +1222,8 @@ class Engine:
                 # 卡片内容不变也可能移动或切换分辨率：保留评分，更新绘制坐标。
                 prev.update(texts=offer.texts, scores=offer.scores, boxes=offer.boxes, at=offer.at,
                             padded=offer.padded, source=offer.source, observation=offer.observation,
-                            pending_columns=offer.pending_columns, _scan_context=context)
+                            pending_columns=offer.pending_columns, color_rejected=offer.color_rejected,
+                            _scan_context=context)
                 return
             if prev and len(prev["slots"]) == len(slots):
                 # 新分数尚未算好也先隐藏已换卡列，另外两列继续画原来的完整结果。
@@ -1186,6 +1239,7 @@ class Engine:
                           "boxes": offer.boxes, "at": offer.at, "padded": offer.padded,
                           "source": offer.source, "observation": offer.observation,
                           "unread_since": unread_since, "pending_columns": offer.pending_columns,
+                          "color_rejected": offer.color_rejected,
                           "_scan_context": context}
         # 计算期间保留上一对完整结果；新卡片和新评分一起发布，避免定时刷新的界面读到空评分而整组隐藏。
         evaluation = self._reevaluate(next_offer)
@@ -1222,12 +1276,10 @@ class Engine:
                     or offer["slots"] != slots):
                 return None
             self.state.update(offer=offer, evaluation=ev)
-        key = (hid, tuple(slots))
+        key = (hid, tuple(slots), offer.get("pending_columns"), offer.get("color_rejected"))
         if key != self._last_eval_log:
             self._last_eval_log = key
             log.info("三选一（%s）：%s｜%s", (self.store.heroes.get(str(hid)) or {}).get("name") or "未识别英雄",
-                     "；".join(f"{s.get('name') or _unread(offer, i)} {s['verdict']}"
-                              + (f" {s['score']:+.1f}" if s.get("score") is not None else "")
-                              + (f"（{s['basis']}）" if s.get("basis") else "") for i, s in enumerate(ev["slots"])),
-                     ev["advice"])
+                     "；".join(_slot_log(offer, i, s) for i, s in enumerate(ev["slots"])),
+                     "等待确认" if any(offer.get("pending_columns") or ()) else ev["advice"])
         return ev

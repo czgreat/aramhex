@@ -482,3 +482,29 @@ def test_rank_probes_under_given_dir(srv, tmp_path):
     _publish(srv, "u", BIG, previous=_old_manifest(tmp_path))
     patch.rank_by_speed([f"{srv.base}/u", f"{srv.base}/nope"], "pack-full.zip", under="pack/", timeout=3)
     assert ("/u/pack/pack-full.zip", "bytes=0-262143") in [(p, r) for p, r, _ in srv.log]
+
+
+@pytest.mark.parametrize("mode, broken", [("pack", False), ("pack", True), ("files", False)])
+def test_zip_only_never_receives_manifest_or_file_fallback(tmp_path, srv, cfg, mode, broken):
+    cfg["update"] = {"prefer": "mirrors", "mode": mode}
+    cfg["mirrors"] = {"update_pack": [srv.base + "/m/{version}"]}
+    _publish_both(srv, previous=_old_manifest(tmp_path))
+    if broken:
+        for name in ("m", "site"):
+            for file in (srv.root / name / VERSION / "pack").glob("*.zip"):
+                file.write_bytes(b"wrong")
+    root = _tree(tmp_path / "app", OLD)
+    prepared = patch.prepare(VERSION, root=root)
+    for rel in prepared.changed:
+        assert (prepared.staging / rel).read_bytes() == BIG[rel]
+    seen = [p for p, _, _ in srv.log if p.startswith("/m/")]
+    assert bool(seen) == (mode == "pack")
+    assert all(p.startswith(f"/m/{VERSION}/pack/") for p in seen)
+    assert bool(srv.hits(f"/site/{VERSION}/files/")) == (mode == "files" or broken)
+
+
+def test_pack_only_validates_templates():
+    good = "https://cdn.example/app/u/{version}"
+    bad = ["http://cdn.example/u/{version}", "https://user@cdn.example/{version}",
+           good + "?token=1", "https://{version}.example/u", "https://cdn.example/../{version}"]
+    assert cloud._merge({"mirrors": {"update_pack": bad + [good]}})["mirrors"]["update_pack"] == [good]

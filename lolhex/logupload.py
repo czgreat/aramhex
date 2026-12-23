@@ -245,11 +245,15 @@ def maybe_upload(settings, cfg: dict, timeout: float = 30) -> list[str]:
             if not settings.send_usage or not install_id:
                 return []
             sent, tries = _upload_history(settings)
-        todo = [t for t in _tickets(cfg, install_id) if t not in sent and int(tries.get(t) or 0) < MAX_TRIES]
+        # 对局后才执行的任务可能带着旧配置。新点名留给新任务，撤回的不用读日志。
+        current = cloud.get()
+        active = set(_tickets(current, install_id))
+        todo = [t for t in _tickets(cfg, install_id)
+                if t in active and t not in sent and int(tries.get(t) or 0) < MAX_TRIES]
         if not todo:
             return []
         try:
-            limit = _limit(cfg)
+            limit = min(_limit(cfg), _limit(current))
             text = _read_recent(app_home(), limit).decode("utf-8", "replace")
         except OSError as e:
             log.info("读不到日志，不上传：%s", e)
@@ -264,7 +268,13 @@ def maybe_upload(settings, cfg: dict, timeout: float = 30) -> list[str]:
         failed = {}
         for t in todo:
             payload = _message(install_id, t.partition(":")[2], body)
-            sites = cloud.sites()
+            # 准备内容或发送上一单时可能又刷新了配置。超出新上限就等下次重做。
+            current = cloud.get()
+            if len(raw) > _limit(current):
+                break
+            if t not in _tickets(current, install_id):
+                continue
+            sites = cloud.assistant_sites("logs", current)
             with settings._lock:
                 if not settings.send_usage or settings.install_id != install_id:
                     break

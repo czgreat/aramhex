@@ -36,13 +36,18 @@ class NameMatcher:
         exact_aliases: {id: [OCR 读错的写法]}，和繁简统一一样只做整词兜底，不参与模糊评分（1.3.1，只在中文模式给）。"""
         self.threshold = threshold
         self.min_margin = min_margin
+        # 独立于通用匹配和别名，只允许检测器在有其他标题佐证时按提示重裁。
+        self.title_retries: dict[str, str] = {}
         self._ids: list[str] = []
         self._keys: list[str] = []
         self._bangs: list[bool] = []
+        # 保留原顺序和同名项。精确命中和标点消歧不用每张卡再扫一遍整表。
+        self._positions: dict[str, list[int]] = {}
         for i, ns in names.items():
             for n in ([ns] if isinstance(ns, str) else ns):
                 k = normalize(n)
                 if k:
+                    self._positions.setdefault(k, []).append(len(self._keys))
                     self._ids.append(i)
                     self._keys.append(k)
                     self._bangs.append(_has_bang(n))
@@ -64,8 +69,7 @@ class NameMatcher:
                     claims.setdefault(k, set()).add(aid)
         self._folded.update({k: next(iter(ids)) for k, ids in claims.items() if len(ids) == 1})
         # 去掉标点后同名、一张带感叹号一张不带的（国服「罪恶快感」1322 和「罪恶快感！」3004）
-        self._bang_pair = {k for k in owners
-                           if len({b for kk, b in zip(self._keys, self._bangs) if kk == k}) == 2}
+        self._bang_pair = {k for k in owners if len({self._bangs[i] for i in self._positions.get(k, ())}) == 2}
 
     def __len__(self) -> int:
         return len(self._keys)
@@ -87,12 +91,10 @@ class NameMatcher:
     def _match_name(self, q: str, text: str) -> tuple[str | None, float]:
         if not q or not self._keys:
             return None, 0.0
+        if exact := self._positions.get(q):
+            return self._pick(exact[0], text), 100.0
         if len(q) < 2:  # 只剩一个字（「邦！」、英雄「慎」）：只认完全一样的，模糊匹配太容易错
-            pos = next((i for i, k in enumerate(self._keys) if k == q), None)
-            return (None, 0.0) if pos is None else (self._pick(pos, text), 100.0)
-        exact = next((i for i, k in enumerate(self._keys) if k == q), None)
-        if exact is not None:
-            return self._pick(exact, text), 100.0
+            return None, 0.0
         scorer = fuzz.ratio
         hit = process.extractOne(q, self._keys, scorer=fuzz.ratio)
         if not hit:
@@ -124,17 +126,19 @@ class NameMatcher:
     def exact(self, text: str) -> str | None:
         """规范化后整个名字（含别名）一字不差时返回 ID，否则 None。match 的 100 分也可能来自
         partial_ratio（「棱彩阶恶趣味」对「恶趣味」），不能当作完全对上。"""
-        q = normalize(text)
-        pos = next((i for i, k in enumerate(self._keys) if k == q), None) if q else None
-        return None if pos is None else self._pick(pos, text)
+        hits = self._positions.get(normalize(text))
+        return self._pick(hits[0], text) if hits else None
 
     def _pick(self, pos: int, text: str) -> str:
         """去掉标点后同名的几个海克斯（4.0「罪恶快感！」和老的「罪恶快感」）：按有没有感叹号分。"""
-        same = [i for i, k in enumerate(self._keys) if k == self._keys[pos] and self._ids[i] != self._ids[pos]]
-        if not same:
+        same = self._positions[self._keys[pos]]
+        if len(same) == 1:
             return self._ids[pos]
         bang = _has_bang(text)
-        return next((self._ids[i] for i in [pos] + same if self._bangs[i] == bang), self._ids[pos])
+        if self._bangs[pos] == bang:
+            return self._ids[pos]
+        return next((self._ids[i] for i in same if self._ids[i] != self._ids[pos] and self._bangs[i] == bang),
+                    self._ids[pos])
 
 
 def _has_bang(s: str) -> bool:

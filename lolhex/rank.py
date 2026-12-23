@@ -55,11 +55,12 @@ def lookup(riot_id: str, timeout: float = 10) -> dict:
     if not official.available():
         raise RankError("软件没装完整，查不了分：请重新下载安装包，覆盖安装一次" if official.broken()
                         else "这不是官方安装包，没有查分功能")
-    cfg = cloud.get().get("rank") or {}
+    snapshot = cloud.get()
+    cfg = snapshot.get("rank") or {}
     if not cfg.get("enabled", True):
         raise RankError(cfg.get("message") or "查询暂时关闭，请稍后再试")
     try:
-        status, body = official.rank(riot_id, cloud.sites(), timeout)
+        status, body = official.rank(riot_id, cloud.assistant_sites("rank", snapshot), timeout)
     except requests.RequestException:
         raise RankError("连不上查询服务，请稍后再试")
     body = body if isinstance(body, dict) else {}

@@ -100,6 +100,9 @@ def check_manifest(manifest: dict) -> dict:
     if not isinstance(files, dict) or "meta.json" not in files or "heroes.json" not in files \
             or "hero_augments.json" not in files:
         raise DatasetError("数据清单缺文件")
+    seq = manifest.get("seq")
+    if seq is not None and (type(seq) is not int or seq < 0):
+        raise DatasetError("数据清单序号无效")
     for name, f in files.items():
         _relative_json(name)
         if not isinstance(f, dict) or len(str(f.get("sha256", ""))) != 64:
@@ -309,9 +312,13 @@ def newer_manifest(remote: dict, current: Dataset | None) -> bool:
         return True
     remote_time = (str(remote.get("snapshot_at") or ""), str(remote.get("patch") or ""))
     current_time = (current.snapshot_at, current.patch)
+    remote_seq = int(remote.get("seq") or 0)
+    # 同期公开数据可能只包含基础分段，时间修订也不能使已有分段丢失。
+    if remote_seq == current.seq and any(name.startswith("bands/") and name not in remote["files"]
+                                          for name in current.manifest["files"]):
+        return False
     if remote_time != current_time:
         return remote_time > current_time
-    remote_seq = int(remote.get("seq") or 0)
     if remote_seq != current.seq:
         return remote_seq > current.seq
     ident = json.dumps([remote_time[1], remote_time[0], remote["files"]], sort_keys=True)
@@ -356,19 +363,29 @@ def unpack(blob: bytes) -> dict[str, bytes]:
     return out
 
 
-def _fetch_file(url: str, timeout: float, on_bytes, maximum: int | None = None) -> bytes:
+def _manifest_sites(sites):
+    """主站在启用范围内时，由它优先确认小清单。大包仍按当轮指定顺序分流。"""
+    primary = official.sites()[:1] if sites else []
+    if primary and primary[0] in sites:
+        return tuple(dict.fromkeys([*primary, *sites]))
+    return sites
+
+
+def _fetch_file(url: str, timeout: float, on_bytes, maximum: int | None = None, *, sites=None) -> bytes:
     if official.is_resource(url):
         kind, name = official.split(url)
-        return official.download(kind, name, cloud.sites(), on_bytes, maximum)
+        return official.download(kind, name, sites if sites is not None else cloud.assistant_sites(kind), on_bytes, maximum)
     return http.fetch(url, timeout=timeout, headers=cloud.headers(), on_bytes=on_bytes)
 
 
 def _line_name(base: str) -> str:
     """线路名，写在「没连上」的说明里。"""
-    return "官网" if official.is_resource(base) else base.split("/")[2]
+    if official.is_resource(base):
+        return "官网"
+    return "公开源" if base in DATA_SOURCES else "备用源"
 
 
-def download(base_url: str, manifest: dict, dest: Path, timeout: float = 30, progress=None) -> None:
+def download(base_url: str, manifest: dict, dest: Path, timeout: float = 30, progress=None, *, sites=None, pack_only=False) -> None:
     """按清单下载一份数据到 dest（先写到旁边的临时目录，全部校验通过才换上）。progress(已下载字节, 总字节)。
     先试官网镜像上的压缩包（约小一半），还原后按清单逐个核对 SHA-256；没有或不对就逐个文件下载。"""
     check_manifest(manifest)
@@ -387,19 +404,25 @@ def download(base_url: str, manifest: dict, dest: Path, timeout: float = 30, pro
             progress(done[0], total)
     files = None
     try:
-        files = unpack(_fetch_file(f"{base_url}/{path}.pack.xz", timeout, lambda n: progress and progress(0, 0)))
-        log.info("统计数据用压缩包下载：%s", base_url)
+        files = unpack(_fetch_file(f"{base_url}/{path}.pack.xz", timeout, lambda n: progress and progress(0, 0), sites=sites))
+        log.info("统计数据用压缩包下载：%s", _line_name(base_url))
     except Exception as e:
-        log.debug("没有可用的压缩包（%s），逐个文件下载", e)
+        if pack_only or (isinstance(e, requests.HTTPError) and e.response is not None
+                         and e.response.status_code in (401, 403, 429)):
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+        log.debug("没有可用的压缩包（%s），逐个文件下载", type(e).__name__)
     try:
         for name, f in manifest["files"].items():
             body = files.get(name) if files else None
             if body is None or hashlib.sha256(body).hexdigest() != f["sha256"]:
+                if pack_only:
+                    raise DatasetError("备用压缩包与清单不符")
                 if files:
                     log.info("压缩包里的 %s 对不上，改为逐个文件下载", name)
                     files = None
                 body = _fetch_file(f"{base_url}/{path}/{name}", timeout, on_bytes,
-                                   f["size"] if type(f.get("size")) is int else None)
+                                   f["size"] if type(f.get("size")) is int else None, sites=_manifest_sites(sites))
             if hashlib.sha256(body).hexdigest() != f["sha256"] or ("size" in f and len(body) != f["size"]):
                 raise DatasetError(f"{name} 校验不对（下载不完整或文件被改过）")
             out = _dataset_file(tmp, name)
@@ -438,12 +461,9 @@ class PublicStore(DataStore):
             event_source = cloud.event if base_url is None else (lambda: None)
         self._event_source = event_source
         self.check_updates = check_updates
-        if base_url is None:
-            from .. import cloud
-            urls = list(dict.fromkeys([u.rstrip("/") for u in cloud.mirrors("data")] + official.sources("data") + DATA_SOURCES))
-        else:
-            urls = [base_url] if isinstance(base_url, str) else base_url
-        self.base_urls = [u.rstrip("/") for u in urls]
+        self._custom_urls = None if base_url is None else tuple(
+            u.rstrip("/") for u in ([base_url] if isinstance(base_url, str) else base_url)
+        )
         # 默认地址时才按 tag 试探（测试里给了地址就不去连真的 jsDelivr）
         self.tag_hosts = tuple(DATA_TAG_HOSTS if tag_hosts is None and base_url is None else (tag_hosts or ()))
         self.tag_fmt = tag_fmt
@@ -462,6 +482,31 @@ class PublicStore(DataStore):
         self._sync_lock = threading.Lock()
         self._views: dict = {}
         self.reload_dataset()
+
+    def _routes(self):
+        """本轮固定清单来源、加速线路和受保护资源的站点。显式源保留调用者的顺序。"""
+        if self._custom_urls is not None:
+            return self._custom_urls, (), None
+        cfg = cloud.get()
+        if cloud.single_site("data", cfg):
+            return tuple(official.sources("data")), (), tuple(cloud.assistant_sites("data", cfg))
+        origins = tuple(dict.fromkeys(official.sources("data") + DATA_SOURCES))
+        mirrors = tuple(dict.fromkeys(u.rstrip("/") for u in cloud.mirrors("data", cfg)
+                                      if u.rstrip("/") not in origins))
+        return origins, mirrors, tuple(cloud.assistant_sites("data", cfg))
+
+    @property
+    def base_urls(self) -> list[str]:
+        origins, mirrors, _ = self._routes()
+        return [*origins, *mirrors]
+
+    def _sources(self, origins):
+        for pos, base in enumerate(origins):
+            if pos == 1 and self.tag_hosts:
+                tag = self._probe_tag()
+                if tag:
+                    yield tag
+            yield base
 
     # ---------- 数据集 ----------
 
@@ -619,37 +664,62 @@ class PublicStore(DataStore):
             if event != self.event:
                 self.event = event
                 self.reload_dataset()
-            errors, tried_tags = [], False
-            for base in self.base_urls:  # 一个地址连不上、或下载的文件校验不过，就换下一个
-                if not tried_tags and self.tag_hosts and base != self.base_urls[0]:
-                    tried_tags = True  # GitHub 连不上了：先按 tag 试探 jsDelivr 上更新的数据
-                    tag_base = self._probe_tag()
-                    if tag_base:
-                        try:
-                            changed = self._sync_from(tag_base)
-                            self.data_source, self.sync_error = tag_base, None
-                            return changed or changed_pending
-                        except Exception as e:
-                            errors.append(f"{tag_base.split('/')[2]}（tag）：{e}")
-                try:
-                    changed = self._sync_from(base)
-                except Exception as e:
-                    errors.append(f"{_line_name(base)}：{e}")
-                    log.info("从 %s 检查统计数据更新失败：%s", base, e)
-                    continue
-                self.data_source, self.sync_error = base, None
-                if self.event:
-                    try:
-                        changed = self._sync_event(base) or changed
-                    except Exception as e:
-                        log.info("活动数据下载失败：%s", e)
-                # 开头已经换上了暂存的新数据、远端又没有更新的：也算换了（手动检查不能说「已是最新」）
-                return changed or changed_pending
-            # 都连不上很常见：用手头的数据，不打扰用户
-            self.sync_error = "；".join(errors)[:300]
-            return changed_pending
+            return self._check_data() or changed_pending
         finally:
             self._sync_lock.release()
+
+    @staticmethod
+    def _manifest(base, sites=None, timeout=15):
+        url = f"{base}/latest.json"
+        r = (cloud.fetch(url, timeout=timeout, sites_snapshot=_manifest_sites(sites)) if official.is_resource(base)
+             else cloud.fetch(url, timeout=timeout))
+        r.raise_for_status()
+        remote = check_manifest(r.json())
+        if (remote.get("mode") or "normal") != "normal":
+            raise DatasetError("统计清单模式不符")
+        return remote
+
+    def _check_data(self, *, offer_only=False):
+        origins, mirrors, sites = self._routes()
+        errors = []
+        started = time.monotonic()
+        # 优先核对正式清单。只在有新数据时才看一条加速线路，不让旧镜像决定最新期数。
+        for base in self._sources(origins):
+            try:
+                remote = self._manifest(base, sites)
+            except Exception as exc:
+                reason = "数据校验失败" if isinstance(exc, DatasetError) else type(exc).__name__
+                errors.append(f"{_line_name(base)}：{reason}")
+                continue
+            if offer_only:
+                self.data_offer = None
+                if self._newer(remote):
+                    revision = hashlib.sha256(json.dumps(remote, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+                    self.data_offer = {"id": revision, "text": self._describe(remote)}
+                return False
+            previous = self.dataset.seq if self.dataset else 0
+            try:
+                changed = self._sync_from(base, remote, sites=sites, mirrors=mirrors)
+            except Exception as exc:
+                # 已知目标后，不能再把另一个范围或更旧的清单当作成功。
+                reason = "数据校验失败" if isinstance(exc, DatasetError) else type(exc).__name__
+                errors.append(f"{_line_name(base)}：{reason}")
+                if self._custom_urls is None:
+                    break
+                continue
+            self.data_source, self.sync_error = base, None
+            log.info("统计检查 %s 本地 %s 远端 %s 用时 %.0f ms", _line_name(base),
+                     previous, remote.get("seq"), (time.monotonic() - started) * 1000)
+            if self.event:
+                try:
+                    changed = self._sync_event(base, sites=sites) or changed
+                except Exception as exc:
+                    log.info("活动数据下载失败：%s", type(exc).__name__)
+            return changed
+        if not offer_only:
+            self.sync_error = "；".join(errors)[:300]
+            log.info("统计更新保留本地数据：%s", self.sync_error)
+        return False
 
     def _probe_tag(self, steps: int = 30) -> str | None:
         """从当前数据的序号往后试 data-v<序号+1>、+2……，返回最新一份的地址；没有更新的返回 None。"""
@@ -701,40 +771,41 @@ class PublicStore(DataStore):
         return "，".join(parts)
 
     def _look_for_offer(self) -> None:
-        """关了自动更新时：只读清单，看看有没有更新的数据（不下载）。连不上就算了，下次再看。"""
-        for base in self.base_urls:
-            try:
-                r = cloud.fetch(f"{base}/latest.json")
-                r.raise_for_status()
-                remote = check_manifest(r.json())
-            except Exception as e:
-                log.info("从 %s 查看统计数据失败：%s", base, e)
-                continue
-            if self._newer(remote):
-                log.info("发现新统计数据（%s），自动更新关着，等用户确认", self._describe(remote))
-                revision = hashlib.sha256(json.dumps(remote, sort_keys=True).encode("utf-8")).hexdigest()[:12]
-                self.data_offer = {"id": revision,
-                                   "text": self._describe(remote)}
-            return
+        """关了自动更新时只核对清单。"""
+        self._check_data(offer_only=True)
 
-    def _sync_from(self, base: str) -> bool:
-        r = cloud.fetch(f"{base}/latest.json")
-        r.raise_for_status()
-        remote = check_manifest(r.json())
+    def _sync_from(self, base: str, remote=None, *, sites=None, mirrors=()) -> bool:
+        if remote is None:
+            remote = self._manifest(base, sites)
         if not self._newer(remote):
             return False
-        log.info("统计数据有更新：%s（样本截至 %s），从 %s 下载", remote.get("patch"), remote.get("snapshot_at"), base)
-        self.sync_progress = {"done": 0, "total": 0}  # 界面据此显示"统计数据更新中 x / y MB"
+        pending = self.downloaded.with_name(self.downloaded.name + "-pending")
+        self.sync_progress = {"done": 0, "total": 0}
+
+        def progress(done, total):
+            self.sync_progress = {"done": done, "total": total}
+
         try:
-            download(base, remote, self.downloaded.with_name(self.downloaded.name + "-pending"),
-                     progress=lambda d, t: setattr(self, "sync_progress", {"done": d, "total": t}))
+            if mirrors:
+                try:
+                    other = self._manifest(mirrors[0], timeout=4)
+                    if all(other.get(key) == remote.get(key) for key in
+                           ("seq", "snapshot_at", "patch", "path", "bands", "files")):
+                        download(mirrors[0], remote, pending, timeout=15, progress=progress, pack_only=True)
+                    else:
+                        raise DatasetError("备用清单与正式清单不符")
+                except Exception as exc:
+                    log.info("备用包不可用，改用清单来源：%s", type(exc).__name__)
+                else:
+                    return self._activate_pending_data()
+            download(base, remote, pending, progress=progress, sites=sites)
         finally:
             self.sync_progress = None
         return self._activate_pending_data()
 
-    def _sync_event(self, base: str) -> bool:
+    def _sync_event(self, base: str, *, sites=None) -> bool:
         """活动期间：从数据仓库的 index.json 找同一规则最新的一份，下载到 public-event/。"""
-        r = cloud.fetch(f"{base}/index.json")
+        r = cloud.fetch(f"{base}/index.json", sites_snapshot=_manifest_sites(sites))
         r.raise_for_status()
         idx = r.json()
         cands = [dict(d, schema_version=d.get("schema_version", idx.get("schema_version")))
@@ -747,7 +818,7 @@ class PublicStore(DataStore):
         if cur and cur.mode == self.event["mode"] and not newer_manifest(remote, cur):
             return False
         log.info("下载活动数据：%s %s", self.event["label"], remote.get("patch"))
-        download(base, remote, self.event_dir.with_name(self.event_dir.name + "-pending"))
+        download(base, remote, self.event_dir.with_name(self.event_dir.name + "-pending"), sites=sites)
         return self._activate_pending_data()
 
     def refresh(self, force: bool = False) -> None:

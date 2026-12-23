@@ -38,7 +38,9 @@ def setup(tmp_path, monkeypatch, text, fake):
 
 
 def cfg(*req):
-    return cloud._merge({"logs": {"request": list(req)}})
+    # 模拟已经收到点名，并将同一份配置交给后台任务。用例间由 _isolated_home 还原。
+    cloud._cache = cloud._merge({"logs": {"request": list(req)}})
+    return cloud._cache
 
 
 def test_redact():
@@ -149,6 +151,7 @@ def test_tail_stops_at_snapshot_even_if_log_grows(monkeypatch):
 def test_log_remains_within_limit_after_redaction(tmp_path, monkeypatch, fake_official):
     s, sent = setup(tmp_path, monkeypatch, "zhangsan\n" * 10000, fake_official)
     request = cloud._merge({"logs": {"request": [ID], "max_kb": 64}})
+    monkeypatch.setattr(cloud, "_cache", request)
     assert logupload.maybe_upload(s, request) == [ID]
     body, _ = sent[0]
     # Windows 上日志按文本写入，换行是 \r\n：先统一再比
@@ -205,6 +208,7 @@ def test_cloud_max_kb_and_previous_file(tmp_path, monkeypatch, fake_official):
     (tmp_path / "aramhex.log.1").write_text("上一个文件\n" * 300000, encoding="utf-8")
     big = cloud._merge({"logs": {"request": [ID], "max_kb": 2048}})
     assert big["logs"]["max_kb"] == 2048
+    monkeypatch.setattr(cloud, "_cache", big)
     assert logupload.maybe_upload(s, big) == [ID]
     body = sent[0][0].replace("\r\n", "\n")
     assert body.endswith("新文件\n") and body.startswith("上一个文件\n")   # 旧文件在前、新文件在后

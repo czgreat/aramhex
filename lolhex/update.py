@@ -9,7 +9,7 @@
 下载后核对 SHA-256，不一致就删掉并报错。匿名接口每个 IP 每小时 60 次，启动、再次打开、每 30 分钟各查一次足够。
 便携版不能替换自己：有新版本时只打开下载页。
 
-查更新先问官网（云控配置的官网地址），不通再问 GitHub。1.1.7 起不再用 jsDelivr：
+查更新先问官方更新线路，不通再问 GitHub。1.1.7 起不再用 jsDelivr：
 默认镜像列表为空，check_mirror / probe_newer 只在显式传入镜像地址时使用（以后加备用地址时复用）。
 """
 
@@ -206,17 +206,21 @@ def check(current: str, timeout: float = 8, strict: bool = False, api: str = API
           mirrors=VERSION_MIRRORS, probe_hosts=PROBE_HOSTS, site: str | None = SITE_LATEST) -> dict | None:
     """有新版本返回它的信息，没有或查不到返回 None。先问官网，不通再问 GitHub（传入镜像时最后问镜像）。
     strict=True（用户手动点"检查更新"）时查不到就抛异常，好告诉用户是没新版本还是没连上。
-    site 用默认值时按云控的官网地址顺序问（换了新官网先问新的，内置的最后）。
+    site 用默认值时按云控的助手更新线路顺序问。
     没有官方模块（自己打的包）不查；官方包的模块坏了照常查 GitHub，好让它更新回来。"""
     if not official.updatable():
         if strict:
             raise NotOfficial("这不是官方安装包，不会自动更新")
         return None
-    for url in (official.urls("latest", cloud.sites()) if site == SITE_LATEST else [site] if site else []):
+    for url in (official.urls("latest", cloud.assistant_sites("update")) if site == SITE_LATEST else [site] if site else []):
         try:
             return check_site(current, min(timeout, 6), url)
         except (requests.RequestException, ValueError, KeyError, TypeError) as e:
             log.info("官网查更新失败（%s），换下一个：%s", url, e)
+    if site == SITE_LATEST and cloud.single_site("update"):
+        if strict:
+            raise requests.ConnectionError("指定的更新站点暂不可用")
+        return None
     try:
         r = requests.get(api, headers=cloud.headers(Accept="application/vnd.github+json"), timeout=timeout)
         if r.status_code == 404:

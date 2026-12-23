@@ -136,6 +136,15 @@ pwsh -NoProfile -File packaging\package.ps1 -Dist <正式程序目录> -Version 
 
 兜底整块扫描完全退回 1.3.0：除了把 `features.known_no_fallback`、`features.late_unconfirmed` 写成 `false`，还要用 settings 规则把 `fallback_known_s`、`fallback_late_s` 写成和 `fallback_first_s` 一样（默认 5）。只关开关的话，位置认出过的电脑仍按 `fallback_known_s`（15 秒）扫，进对局 5 分钟后仍放慢到 `fallback_late_s`（30 秒）。
 
+### 1.3.3 识别与更新
+
+- 空闲标题判空、按需验色、短标题补读、慢整扫后及时复查分别由 `features.idle_title_probe`、`features.lazy_card_color`、`features.short_title_retry`、`features.slow_scan_resume` 控制，默认开启。短字只提示重读，不参与全局模糊匹配。待确认和换牌仍需独立观察。
+- 统计每次检查重新取线路。先核对正式清单，已启用的内置主站优先确认清单，下载按当轮站点顺序。额外镜像仅首条参与加速，期数、路径、分段和文件记录必须一致。缺包或损坏时回清单来源。检查期间配置变化从下一轮开始生效。
+- 内置官方资料的两个文件按 static、hero 顺序合并计算 SHA-256，更新 `data/official.py` 中的 `BUNDLED_SHA256` 与 `BUNDLED_REVISION`。两文件不匹配时仍按 0 处理，在线检查可更新。
+- 可选的 `assistant_routes` 按用途排列模块提供的代号，网页入口独立。版本 1 最长 30 天，到期恢复默认。版本 2 是长期策略，必须包含完整的 `routes` 和 `no_fallback` 列表。单站用途必须恰好列一个站点，禁用该用途的额外镜像和自动回退。配置入口始终保留内置恢复站。
+- 长期策略从成功接收起生效，断网、重启、缺字段、无效策略或版本 1 都不覆盖。用完整的新版本 2 策略替换，或下发 `{"assistant_routes":{"version":2,"reset":true}}` 明确撤回。未接收策略的新安装和本地缓存丢失的客户端仍使用内置默认值。
+- `mirrors.update_pack` 可选，为以 `/{version}` 结尾的 HTTPS 目录模板数组，仅在 `update.mode` 为 `pack` 且有合适的 ZIP 时参与测速与下载。清单和逐个文件回退仍按原线路。旧版本忽略这个字段。
+
 ### 增量更新怎么下（1.3.2）
 
 云控 `update` 段：

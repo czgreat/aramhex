@@ -75,7 +75,7 @@ def is_portable() -> bool:
     return (program_dir() / "portable.txt").is_file()
 
 
-def app_home() -> Path:
+def app_home(*, create: bool = True) -> Path:
     env = os.environ.get("ARAMHEX_HOME")
     if env:
         home = Path(env)
@@ -84,7 +84,8 @@ def app_home() -> Path:
     else:
         base = os.environ.get("APPDATA") or str(Path.home())
         home = Path(base) / APP_DIR_NAME
-    home.mkdir(parents=True, exist_ok=True)
+    if create:
+        home.mkdir(parents=True, exist_ok=True)
     return home
 
 

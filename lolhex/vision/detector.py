@@ -167,6 +167,7 @@ class Offer:
     trace: dict | None = None  # 单调时钟诊断；不是卡片真实出现时刻，不进入 UI 状态。
     group_changed: bool = False  # 整组三选一正在换牌，暂不发布旧卡混合组
     pending_columns: tuple[bool, ...] = ()  # 旧身份留作确认基准，界面不再画该列旧分数；长度同 slots
+    color_rejected: tuple[bool, ...] = ()  # 保留各列拒绝原因，避免把颜色冲突归成认错字
 
     def __post_init__(self) -> None:
         n = len(self.slots)
@@ -509,6 +510,7 @@ class AugmentDetector:
     def set_matcher(self, matcher: NameMatcher) -> None:
         with self._track_lock:
             self.matcher = matcher
+            self._idle_read_at = float("-inf")
             self._last_fp = None
             self._cells = [None] * self._n()
             self._low_match_reads = 0
@@ -525,6 +527,7 @@ class AugmentDetector:
         不清 _stable / _last_result，选卡中标签不闪）。"""
         with self._track_lock:
             if getattr(self, "_color_check", value) != value:
+                self._idle_read_at = float("-inf")
                 self._last_fp = None
                 self._cells = [None] * self._n()
                 self._low_match_reads = 0
@@ -982,9 +985,10 @@ class AugmentDetector:
         with self._track_lock:
             if (not self.idle_ocr_guard or self._last_result is not None or self._stable is not None
                     or any(self._pending) or self._group_target is not None
+                    or self._trial_from is not None or self._garbled_reads
                     or self._last_window != win
                     or not self.confirmed_for(win.width, win.height)
-                    or not self.calibration.valid()
+                    or self.calibration.guess or not self.calibration.valid()
                     or not 0 <= now - self._idle_read_at < self.IDLE_RECHECK_S):
                 return False
             from .title_probe import TitleSignal, probe_titles
@@ -1006,12 +1010,6 @@ class AugmentDetector:
                 self._end_trial(revert=True, why=f"{TRIAL_S:.0f} 秒内没认出")
                 return None
             self._fit_tracking()
-        try:
-            if self._skip_idle_ocr(strip, win, now):
-                return None
-        except Exception:
-            # 省电路径故障不能阻断原识别；不记录图像或识别文字。
-            self.cost["idle_probe_errors"] = self.cost.get("idle_probe_errors", 0) + 1
         fp = fingerprint(strip)
         active = self._last_result is not None
         confirming = self._stable is not None and 0 < self._low_match_reads < self.low_match_reads
@@ -1023,6 +1021,13 @@ class AugmentDetector:
                 self._non_offer_until = now + NON_OFFER_HOLD_S  # 画面没变，还是那个碎片界面
             log.debug("海克斯OCR source=cache observation=%d", self._observation)
             return replace(self._last_result, source="cache") if self._last_result else None
+        try:
+            # 画面未变先复用缓存。判空跳读不更新指纹，定期复查仍会看到未读的变化。
+            if self._skip_idle_ocr(strip, win, now):
+                return None
+        except Exception:
+            # 省电路径故障不能阻断原识别；不记录图像或识别文字。
+            self.cost["idle_probe_errors"] = self.cost.get("idle_probe_errors", 0) + 1
         if self._last_window != win:
             self._cells = [None] * self._n()
             self._low_match_reads = 0
@@ -1038,6 +1043,40 @@ class AugmentDetector:
             self.cost["strip_s"] += time.perf_counter() - t0
             self.cost["strip_cpu"] += time.thread_time() - c0
 
+    def _retry_title(self, matcher, cells, columns, crops, calibration) -> None:
+        """最多补读一列。只收另一种裁法读出的完整名字，同一帧仍只算一次观察。"""
+        hints = getattr(matcher, "title_retries", None)
+        if not hints:
+            return
+        missing = [i for i, (_, aid, _, _) in columns.items() if not aid]
+        if len(missing) != 1:
+            return
+        i = missing[0]
+        read, _, raw, _ = columns[i]
+        wanted = hints.get(raw.strip())
+        if (not read or not wanted or cells[i].get("color_rejected")
+                or not cloud.feature("short_title_retry") or not calibration.valid()):
+            return
+        # 同屏其他列都要确切对上不同的名字。碎片、半截字、重复卡、商店文本不作佐证。
+        neighbors = {aid for j, (_, aid, text, _) in columns.items()
+                     if aid and cells[j]["conf"] >= .8 and matcher.exact(text) == aid}
+        aid = matcher.exact(wanted)
+        if not aid or aid in neighbors or len(neighbors) != len(columns) - 1:
+            return
+        crop = crops[i]
+        h, w = crop.shape[:2]
+        if h < 8 or w <= 3 * h:
+            return
+        left = (w - 3 * h) // 2
+        text, confidence = self.ocr.recognize(_resize(crop[:, left:left + 3*h], REC_HEIGHT / h))
+        self.cost["title_retry"] = self.cost.get("title_retry", 0) + 1
+        self.cost["strip_ocr"] += 1
+        if text.strip() != wanted or not .85 <= confidence <= 1.0:
+            return
+        self.cost["title_recovered"] = self.cost.get("title_recovered", 0) + 1
+        cells[i].update(text=text, conf=confidence, aid=aid, score=100.0)
+        columns[i] = (True, aid, text, 100.0)
+
     def _read_strip(self, strip: np.ndarray, win: Rect) -> Offer | None:
         # Snapshot every layout-sized piece of state together.  OCR runs outside the
         # lock, so a concurrent 3/4-card layout change must not leave this pass using
@@ -1048,6 +1087,7 @@ class AugmentDetector:
             if region is None:
                 return None  # 截图之后定位被清掉或换了窗口大小：这条窄带对不上，这一轮不读
             pb = calibration.pixel_boxes(win.width, win.height)
+            matcher = self.matcher
             rarities_map = self.rarities
             color_check = self.color_check
             cells_ref = self._cells
@@ -1060,10 +1100,15 @@ class AugmentDetector:
             group_target = self._group_target
             trial = self._trial_from is not None
         sx, sy = region.left-win.left, region.top-win.top
-        rarities = [None] * len(pb)
-        if rarities_map and color_check != "off":
+        # 颜色只用于核对已匹配的名字。空闲时没有命中就省去整条卡框检测。
+        rarities = None
+
+        def frame_colors():
             from .cardframe import classify_card_frames
-            rarities = classify_card_frames(strip, pb, strip_origin=(sx, sy), window_height=win.height)
+            return classify_card_frames(strip, pb, strip_origin=(sx, sy), window_height=win.height)
+
+        if rarities_map and color_check != "off" and not cloud.feature("lazy_card_color"):
+            rarities = frame_colors()
         slots: list[str | None] = []
         texts, scores, boxes, fresh = [], [], [], []
         now = time.monotonic()
@@ -1112,13 +1157,16 @@ class AugmentDetector:
             if read:
                 scale = REC_HEIGHT / max(1, crop.shape[0])
                 txt, conf = self.ocr.recognize(_resize(crop, scale))
-                aid, sc = self.matcher.match(txt)
+                aid, sc = matcher.match(txt)
+                rejected = False
                 if not aid:
                     self.cost["name_reject"] += 1
-                if aid and rarities[i] and rarities_map.get(aid) != rarities[i]:
+                if aid and rarities is None and rarities_map and color_check != "off":
+                    rarities = frame_colors()
+                if aid and rarities is not None and rarities[i] and rarities_map.get(aid) != rarities[i]:
                     # 海克斯名字各不相同，名字已经能确定是哪张；颜色只拿来发现资料标错的稀有度（如 2078 连锁反应），
                     # 和名字读错的情况。1.1.3 起默认只记日志，云控 color_check=reject 退回按颜色拒绝
-                    exact = self.matcher.exact(txt) == aid
+                    exact = matcher.exact(txt) == aid
                     if exact or color_check != "reject":
                         self.cost["color_trust"] += 1
                         verdict = "按名字认"
@@ -1131,7 +1179,9 @@ class AugmentDetector:
                                  aid, txt, sc, exact, rarities_map.get(aid), rarities[i], verdict)
                     if verdict == "拒绝":
                         aid = None
-                cells[i] = {"fp": fp, "at": now, "text": txt, "conf": conf, "aid": aid, "score": sc}
+                        rejected = True
+                cells[i] = {"fp": fp, "at": now, "text": txt, "conf": conf, "aid": aid, "score": sc,
+                            "color_rejected": rejected}
                 self.cost["strip_ocr"] += 1
                 log.debug("海克斯OCR source=strip column=%d raw=%r confidence=%.3f match=%r score=%.1f",
                           i, txt, conf, aid, sc)
@@ -1141,6 +1191,8 @@ class AugmentDetector:
             if i == probe and not aid and not txt.strip():
                 # 一个字也算有字：定位和卡片数对不上时，最边上那列常常只读到半个名字的一个字
                 skip_rest = True
+        if not skip_rest and not trial and group_target is None:
+            self._retry_title(matcher, cells, columns, crops, calibration)
         for i, (x0, y0, x1, y1) in enumerate(pb):
             read, aid, txt, sc = columns[i]
             fresh.append(read)
@@ -1162,7 +1214,8 @@ class AugmentDetector:
                 return None
             if any(fresh):
                 self._observation += 1
-            offer = Offer(slots, texts, scores, boxes, padded=True, source="strip", observation=self._observation)
+            offer = Offer(slots, texts, scores, boxes, padded=True, source="strip", observation=self._observation,
+                          color_rejected=tuple(cell.get("color_rejected", False) for cell in cells))
             self._mark_display_pending(offer, fresh)
             garbled = sum(1 for i, read in enumerate(fresh) if read and not slots[i]
                           and len(texts[i].strip()) >= 2 and cells[i]["conf"] >= GARBLED_CONF)
@@ -1282,8 +1335,8 @@ class AugmentDetector:
                 continue
             if aid == accepted[i]:
                 self._pending[i] = None
-                if aid is not None:
-                    display_pending[i] = False
+                # 原列就是空，候选后又读空时没有旧分数可遮；不能把无候选的待确认标记留在缓存里。
+                display_pending[i] = False
                 continue
             prior = self._pending[i]
             first = prior["first"] if prior else now

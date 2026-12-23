@@ -54,8 +54,8 @@ def tag_for(version: str) -> str:
 
 
 def official_sources(version: str) -> list[str]:
-    """官网的增量更新目录。云控换了官网地址时新的在前，内置的在最后。"""
-    return [u.rstrip("/") for u in official.urls("update", cloud.sites(), version)]
+    """增量更新目录，与网页入口分开选路。"""
+    return [u.rstrip("/") for u in official.urls("update", cloud.assistant_sites("update"), version)]
 
 
 def mirror_sources(version: str) -> list[str]:
@@ -75,6 +75,8 @@ def preferred_sources(version: str) -> list[str]:
 
 
 def sources_for(version: str) -> list[str]:
+    if cloud.single_site("update"):
+        return official_sources(version)
     tag = tag_for(version)
     extra = mirror_sources(version)
     site = official_sources(version)
@@ -1130,12 +1132,18 @@ def prepare(version: str, progress=None, root: Path | None = None, sources=None,
     if base not in order:
         order.insert(0, base)
 
-    def rank_download(rel, **probe_options):
+    def rank_download(rel, *, pack_sources=(), **probe_options):
         # 文件测速成功只说明这条线路能给出字节，不代表它提供的是当前版本。
         eligible = [s for s in order if s not in failed]
         delayed = [s for s in order if s in failed]
+        preferred = preferred_sources(version)
+        if pack_sources:
+            mirror_first = cloud.feature("official_first") and cloud.update_prefer() == "mirrors"
+            if mirror_first:
+                preferred = list(pack_sources) + mirror_sources(version)
+            eligible = list(dict.fromkeys([*pack_sources, *eligible] if mirror_first else [*eligible, *pack_sources]))
         if len(eligible) > 1:
-            eligible = rank_by_speed(eligible, rel, prefer=preferred_sources(version), share=cloud.update_prefer_share(),
+            eligible = rank_by_speed(eligible, rel, prefer=preferred, share=cloud.update_prefer_share(),
                                      min_kbps=cloud.update_prefer_kbps(), **probe_options)
         return eligible + delayed
 
@@ -1157,10 +1165,15 @@ def prepare(version: str, progress=None, root: Path | None = None, sources=None,
     try:
         if pick:
             name, info = pick
+            # 仅给 ZIP 测速和下载。此类线路不参与清单、逐文件回退及显式指定源的任务。
+            pack_sources = [] if given else [
+                u.replace("{version}", version).rstrip("/") for u in cloud.mirrors("update_pack")
+            ]
+            pack_sources = [u for u in pack_sources if u not in order]
             porder = order
-            if len(order) > 1:
+            if len(order) > 1 or pack_sources:
                 say("挑选最快的下载线路…")
-                porder = rank_download(name, under=PACK_DIR + "/")
+                porder = rank_download(name, pack_sources=pack_sources, under=PACK_DIR + "/")
             log.info("下整包 %s（%.1f MB）", name, info["size"] / 1e6)
             say("下载更新包…")
             try:

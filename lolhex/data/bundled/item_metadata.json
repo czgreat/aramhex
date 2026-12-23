@@ -15,7 +15,7 @@
    "3020"
   ],
   "name": "鞋子",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 300,
   "types": [
    "Boots"
@@ -30,7 +30,7 @@
    "4642"
   ],
   "name": "仙女护符",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 200,
   "types": [
    "ManaRegen"
@@ -46,7 +46,7 @@
    "3109"
   ],
   "name": "治疗宝珠",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 300,
   "types": [
    "HealthRegen"
@@ -72,7 +72,7 @@
    "6667"
   ],
   "name": "巨人腰带",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 900,
   "types": [
    "Health"
@@ -94,7 +94,7 @@
    "667666"
   ],
   "name": "灵巧披风",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 600,
   "types": [
    "CriticalStrike"
@@ -120,7 +120,7 @@
    "6657"
   ],
   "name": "爆裂魔杖",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 850,
   "types": [
    "SpellDamage"
@@ -135,7 +135,7 @@
    "3802"
   ],
   "name": "蓝水晶",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 300,
   "types": [
    "Mana"
@@ -176,7 +176,7 @@
    "3742"
   ],
   "name": "红水晶",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 400,
   "types": [
    "Health"
@@ -204,7 +204,7 @@
    "3105"
   ],
   "name": "布甲",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 300,
   "types": [
    "Armor"
@@ -227,7 +227,7 @@
    "6665"
   ],
   "name": "锁子甲",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 800,
   "types": [
    "Armor"
@@ -253,7 +253,7 @@
    "3140"
   ],
   "name": "抗魔斗篷",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 400,
   "types": [
    "SpellBlock"
@@ -290,7 +290,7 @@
    "6701"
   ],
   "name": "长剑",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 350,
   "types": [
    "Damage",
@@ -325,7 +325,7 @@
    "6701"
   ],
   "name": "十字镐",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 875,
   "types": [
    "Damage"
@@ -344,7 +344,7 @@
    "4403"
   ],
   "name": "暴风之剑",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1300,
   "types": [
    "Damage"
@@ -368,7 +368,7 @@
    "3131"
   ],
   "name": "短剑",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 250,
   "types": [
    "AttackSpeed"
@@ -386,7 +386,7 @@
    "6672"
   ],
   "name": "反曲之弓",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 700,
   "types": [
    "AttackSpeed",
@@ -423,7 +423,7 @@
    "6656"
   ],
   "name": "增幅典籍",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 400,
   "types": [
    "SpellDamage"
@@ -441,7 +441,7 @@
    "4403"
   ],
   "name": "吸血鬼节杖",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 900,
   "types": [
    "Damage",
@@ -460,7 +460,7 @@
    "8020"
   ],
   "name": "负极斗篷",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 850,
   "types": [
    "SpellBlock"
@@ -478,7 +478,7 @@
    "4403"
   ],
   "name": "无用大棒",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1200,
   "types": [
    "SpellDamage"
@@ -489,7 +489,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/123430.png",
   "into": [],
   "name": "毁坏仪式",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "CriticalStrike",
@@ -503,7 +503,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/124011.png",
   "into": [],
   "name": "花晓之剑",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2350,
   "types": [
    "Health",
@@ -518,7 +518,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/126697.png",
   "into": [],
   "name": "狂妄",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2950,
   "types": [
    "Damage",
@@ -533,7 +533,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2003.png",
   "into": [],
   "name": "生命药水",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 50,
   "types": [
    "HealthRegen",
@@ -551,7 +551,7 @@
    "6700"
   ],
   "name": "钢铁印章",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1100,
   "types": [
    "Armor",
@@ -568,7 +568,7 @@
    "6699"
   ],
   "name": "残暴之力",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1337,
   "types": [
    "Damage",
@@ -590,7 +590,7 @@
    "3073"
   ],
   "name": "掘道钻头",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1150,
   "types": [
    "Health",
@@ -613,7 +613,7 @@
    "4642"
   ],
   "name": "荧尘",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 250,
   "types": [
    "CooldownReduction"
@@ -626,7 +626,7 @@
    "2033"
   ],
   "name": "复用型药水",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 150,
   "types": [
    "HealthRegen",
@@ -641,7 +641,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2051.png",
   "into": [],
   "name": "守护者号角",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 950,
   "types": [
    "Health",
@@ -654,7 +654,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2065.png",
   "into": [],
   "name": "舒瑞娅的战歌",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2200,
   "types": [
    "SpellDamage",
@@ -670,7 +670,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2138.png",
   "into": [],
   "name": "钢铁合剂",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 500,
   "types": [
    "Health",
@@ -684,7 +684,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2139.png",
   "into": [],
   "name": "巫术合剂",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 500,
   "types": [
    "Consumable",
@@ -697,7 +697,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2140.png",
   "into": [],
   "name": "愤怒合剂",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 500,
   "types": [
    "Consumable",
@@ -707,11 +707,11 @@
   ]
  },
  "223069": {
-  "category": "complete_equipment",
+  "category": "other",
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/223069.png",
   "into": [],
   "name": "虚空献祭",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 6000,
   "types": [
    "Health",
@@ -725,11 +725,11 @@
   ]
  },
  "226668": {
-  "category": "complete_equipment",
+  "category": "other",
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/226668.png",
   "into": [],
   "name": "终极九头蛇",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 6000,
   "types": [
    "Damage",
@@ -738,11 +738,11 @@
   ]
  },
  "228002": {
-  "category": "complete_equipment",
+  "category": "other",
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/228002.png",
   "into": [],
   "name": "沃格勒特的巫师帽",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 6000,
   "types": [
    "Armor",
@@ -757,7 +757,7 @@
    "3157"
   ],
   "name": "探索者的护臂",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1600,
   "types": [
    "Armor",
@@ -772,7 +772,7 @@
    "3157"
   ],
   "name": "碎裂的护臂",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1600,
   "types": []
  },
@@ -781,7 +781,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2501.png",
   "into": [],
   "name": "霸王血铠",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3300,
   "types": [
    "Health",
@@ -793,7 +793,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2502.png",
   "into": [],
   "name": "无终恨意",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2800,
   "types": [
    "Health",
@@ -807,7 +807,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2503.png",
   "into": [],
   "name": "黯炎火炬",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2800,
   "types": [
    "SpellDamage",
@@ -821,7 +821,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2504.png",
   "into": [],
   "name": "败魔",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2900,
   "types": [
    "Health",
@@ -837,7 +837,7 @@
    "2503"
   ],
   "name": "命定灰烬",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 900,
   "types": [
    "SpellDamage"
@@ -848,7 +848,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2510.png",
   "into": [],
   "name": "黄昏与黎明",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3100,
   "types": [
    "Health",
@@ -863,7 +863,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2512.png",
   "into": [],
   "name": "猎魔人弩箭",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2650,
   "types": [
    "CriticalStrike",
@@ -877,7 +877,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2517.png",
   "into": [],
   "name": "无穷饥渴",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3100,
   "types": [
    "Damage",
@@ -892,7 +892,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2522.png",
   "into": [],
   "name": "实现器",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2800,
   "types": [
    "SpellDamage",
@@ -905,7 +905,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2523.png",
   "into": [],
   "name": "海克斯镜片 C44",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2800,
   "types": [
    "Damage",
@@ -917,7 +917,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2524.png",
   "into": [],
   "name": "班德尔音管",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2300,
   "types": [
    "Health",
@@ -933,7 +933,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/2525.png",
   "into": [],
   "name": "原生质护带",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2600,
   "types": [
    "Health",
@@ -949,7 +949,7 @@
    "2530"
   ],
   "name": "耳语头环",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2250,
   "types": [
    "Health",
@@ -958,12 +958,12 @@
   ]
  },
  "2530": {
-  "category": "complete_equipment",
+  "category": "other",
   "icon": "https://ddragon.leagueoflegends.com/cdn/16.21.1/img/item/2530.png",
   "icon_source": "prior published RiotDataDragon16.21.1 icon; item identity unchanged",
   "into": [],
   "name": "歌之权冠",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2250,
   "types": [
    "Health",
@@ -977,7 +977,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3003.png",
   "into": [],
   "name": "大天使之杖",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2900,
   "types": [
    "SpellDamage",
@@ -990,7 +990,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3004.png",
   "into": [],
   "name": "魔宗",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2900,
   "types": [
    "Damage",
@@ -1007,7 +1007,7 @@
    "3172"
   ],
   "name": "狂战士胫甲",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1100,
   "types": [
    "AttackSpeed",
@@ -1021,7 +1021,7 @@
    "3168"
   ],
   "name": "暴食胫甲",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1100,
   "types": [
    "LifeSteal",
@@ -1036,7 +1036,7 @@
    "3170"
   ],
   "name": "轻灵之靴",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1000,
   "types": [
    "Boots"
@@ -1049,7 +1049,7 @@
    "3175"
   ],
   "name": "法师之靴",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1100,
   "types": [
    "Boots",
@@ -1064,7 +1064,7 @@
    "323110"
   ],
   "name": "冰川圆盾",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 900,
   "types": [
    "Armor",
@@ -1078,7 +1078,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3031.png",
   "into": [],
   "name": "无尽之刃",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3500,
   "types": [
    "CriticalStrike",
@@ -1090,7 +1090,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3032.png",
   "into": [],
   "name": "育恩塔尔荒野箭",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Damage",
@@ -1103,7 +1103,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3033.png",
   "into": [],
   "name": "凡性的提醒",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Damage",
@@ -1120,7 +1120,7 @@
    "3036"
   ],
   "name": "最后的轻语",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1450,
   "types": [
    "ArmorPenetration",
@@ -1132,7 +1132,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3036.png",
   "into": [],
   "name": "多米尼克领主的致意",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3300,
   "types": [
    "Damage",
@@ -1145,7 +1145,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3039.png",
   "into": [],
   "name": "阿塔玛的清算",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2900,
   "types": [
    "Health",
@@ -1153,12 +1153,12 @@
   ]
  },
  "3040": {
-  "category": "complete_equipment",
+  "category": "other",
   "icon": "https://ddragon.leagueoflegends.com/cdn/16.21.1/img/item/3040.png",
   "icon_source": "prior published RiotDataDragon16.21.1 icon; item identity unchanged",
   "into": [],
   "name": "炽天使之拥",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2900,
   "types": [
    "SpellDamage",
@@ -1167,12 +1167,12 @@
   ]
  },
  "3042": {
-  "category": "complete_equipment",
+  "category": "other",
   "icon": "https://ddragon.leagueoflegends.com/cdn/16.21.1/img/item/3042.png",
   "icon_source": "prior published RiotDataDragon16.21.1 icon; item identity unchanged",
   "into": [],
   "name": "魔切",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2900,
   "types": [
    "Damage",
@@ -1193,7 +1193,7 @@
    "3078"
   ],
   "name": "净蚀",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1100,
   "types": [
    "Health",
@@ -1206,7 +1206,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3046.png",
   "into": [],
   "name": "幻影之舞",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2650,
   "types": [
    "CriticalStrike",
@@ -1221,7 +1221,7 @@
    "3174"
   ],
   "name": "铁板靴",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1200,
   "types": [
    "Armor",
@@ -1233,7 +1233,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3050.png",
   "into": [],
   "name": "基克的聚合",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2200,
   "types": [
    "Health",
@@ -1251,7 +1251,7 @@
    "6672"
   ],
   "name": "缚炉之斧",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1200,
   "types": [
    "Damage",
@@ -1263,7 +1263,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3053.png",
   "into": [],
   "name": "斯特拉克的挑战护手",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3200,
   "types": [
    "Health",
@@ -1283,7 +1283,7 @@
    "6632"
   ],
   "name": "耀光",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 900,
   "types": [
    "OnHit",
@@ -1295,7 +1295,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3065.png",
   "into": [],
   "name": "振奋盔甲",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2700,
   "types": [
    "Health",
@@ -1316,7 +1316,7 @@
    "3742"
   ],
   "name": "带翼的月板甲",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 800,
   "types": [
    "Health",
@@ -1362,7 +1362,7 @@
    "8020"
   ],
   "name": "燃烧宝石",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 800,
   "types": [
    "Health",
@@ -1375,7 +1375,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3068.png",
   "into": [],
   "name": "日炎圣盾",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2800,
   "types": [
    "Health",
@@ -1394,7 +1394,7 @@
    "2526"
   ],
   "name": "女神之泪",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 400,
   "types": [
    "Mana",
@@ -1406,7 +1406,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3071.png",
   "into": [],
   "name": "黑色切割者",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Health",
@@ -1423,7 +1423,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3072.png",
   "into": [],
   "name": "饮血剑",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3400,
   "types": [
    "Damage",
@@ -1435,7 +1435,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3073.png",
   "into": [],
   "name": "海克斯注力刚壁",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Health",
@@ -1451,7 +1451,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3074.png",
   "into": [],
   "name": "贪欲九头蛇",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3300,
   "types": [
    "Damage",
@@ -1466,7 +1466,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3075.png",
   "into": [],
   "name": "荆棘之甲",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2450,
   "types": [
    "Health",
@@ -1481,7 +1481,7 @@
    "3075"
   ],
   "name": "棘刺背心",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 800,
   "types": [
    "Armor"
@@ -1497,7 +1497,7 @@
    "6631"
   ],
   "name": "提亚马特",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1200,
   "types": [
    "Damage",
@@ -1509,7 +1509,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3078.png",
   "into": [],
   "name": "三相之力",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3333,
   "types": [
    "Health",
@@ -1530,7 +1530,7 @@
    "3143"
   ],
   "name": "守望者铠甲",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1000,
   "types": [
    "Armor"
@@ -1541,7 +1541,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3083.png",
   "into": [],
   "name": "狂徒铠甲",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3100,
   "types": [
    "Health",
@@ -1553,7 +1553,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3084.png",
   "into": [],
   "name": "心之钢",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Health",
@@ -1565,7 +1565,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3085.png",
   "into": [],
   "name": "卢安娜的飓风",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2650,
   "types": [
    "CriticalStrike",
@@ -1587,7 +1587,7 @@
    "4403"
   ],
   "name": "狂热",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1200,
   "types": [
    "CriticalStrike",
@@ -1600,7 +1600,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3087.png",
   "into": [],
   "name": "斯塔缇克电刃",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Damage",
@@ -1615,7 +1615,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3089.png",
   "into": [],
   "name": "灭世者的死亡之帽",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3500,
   "types": [
    "SpellDamage"
@@ -1626,7 +1626,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3091.png",
   "into": [],
   "name": "智慧末刃",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2800,
   "types": [
    "SpellBlock",
@@ -1640,7 +1640,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3094.png",
   "into": [],
   "name": "疾射火炮",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2650,
   "types": [
    "CriticalStrike",
@@ -1653,7 +1653,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3095.png",
   "into": [],
   "name": "岚切",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3200,
   "types": [
    "Damage",
@@ -1667,7 +1667,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3100.png",
   "into": [],
   "name": "巫妖之祸",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2900,
   "types": [
    "SpellDamage",
@@ -1681,7 +1681,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3102.png",
   "into": [],
   "name": "女妖面纱",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "SpellBlock",
@@ -1693,7 +1693,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3107.png",
   "into": [],
   "name": "救赎",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2300,
   "types": [
    "SpellDamage",
@@ -1722,7 +1722,7 @@
    "8010"
   ],
   "name": "恶魔法典",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 850,
   "types": [
    "SpellDamage",
@@ -1735,7 +1735,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3109.png",
   "into": [],
   "name": "骑士之誓",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2300,
   "types": [
    "Health",
@@ -1752,7 +1752,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3110.png",
   "into": [],
   "name": "冰霜之心",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2500,
   "types": [
    "Armor",
@@ -1769,7 +1769,7 @@
    "3173"
   ],
   "name": "水银之靴",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1250,
   "types": [
    "Boots",
@@ -1782,7 +1782,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3112.png",
   "into": [],
   "name": "守护者法球",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 950,
   "types": [
    "Health",
@@ -1806,7 +1806,7 @@
    "4629"
   ],
   "name": "以太精魂",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 900,
   "types": [
    "NonbootsMovement",
@@ -1834,7 +1834,7 @@
    "6621"
   ],
   "name": "禁忌雕像",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 600,
   "types": [
    "ManaRegen"
@@ -1845,7 +1845,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3115.png",
   "into": [],
   "name": "纳什之牙",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2900,
   "types": [
    "AttackSpeed",
@@ -1859,7 +1859,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3116.png",
   "into": [],
   "name": "瑞莱的冰晶节杖",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2600,
   "types": [
    "Health",
@@ -1872,7 +1872,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3118.png",
   "into": [],
   "name": "残疫",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2700,
   "types": [
    "SpellDamage",
@@ -1885,7 +1885,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3119.png",
   "into": [],
   "name": "凛冬之临",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2400,
   "types": [
    "Health",
@@ -1894,12 +1894,12 @@
   ]
  },
  "3121": {
-  "category": "complete_equipment",
+  "category": "other",
   "icon": "https://ddragon.leagueoflegends.com/cdn/16.21.1/img/item/3121.png",
   "icon_source": "prior published RiotDataDragon16.21.1 icon; item identity unchanged",
   "into": [],
   "name": "末日寒冬",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2400,
   "types": [
    "Health",
@@ -1915,7 +1915,7 @@
    "6609"
   ],
   "name": "死刑宣告",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 800,
   "types": [
    "Damage"
@@ -1926,7 +1926,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3124.png",
   "into": [],
   "name": "鬼索的狂暴之刃",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Damage",
@@ -1960,7 +1960,7 @@
    "6632"
   ],
   "name": "考尔菲德的战锤",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1050,
   "types": [
    "Damage",
@@ -1988,7 +1988,7 @@
    "6701"
   ],
   "name": "锯齿短匕",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1000,
   "types": [
    "Damage",
@@ -2000,7 +2000,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3135.png",
   "into": [],
   "name": "虚空之杖",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "MagicPenetration",
@@ -2012,7 +2012,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3137.png",
   "into": [],
   "name": "蜕生",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "SpellDamage",
@@ -2025,7 +2025,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3139.png",
   "into": [],
   "name": "水银弯刀",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3200,
   "types": [
    "SpellBlock",
@@ -2044,7 +2044,7 @@
    "3139"
   ],
   "name": "水银饰带",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1300,
   "types": [
    "Active",
@@ -2056,7 +2056,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3142.png",
   "into": [],
   "name": "幽梦之灵",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2800,
   "types": [
    "Damage",
@@ -2070,7 +2070,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3143.png",
   "into": [],
   "name": "兰顿之兆",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2700,
   "types": [
    "Health",
@@ -2091,7 +2091,7 @@
    "3094"
   ],
   "name": "斥候弹弓",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 600,
   "types": [
    "AttackSpeed"
@@ -2109,7 +2109,7 @@
    "6655"
   ],
   "name": "海克斯科技发电机",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1100,
   "types": [
    "SpellDamage"
@@ -2120,7 +2120,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3146.png",
   "into": [],
   "name": "海克斯科技枪刃",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Damage",
@@ -2139,7 +2139,7 @@
    "8010"
   ],
   "name": "幽魂面具",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1300,
   "types": [
    "Health",
@@ -2151,7 +2151,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3152.png",
   "into": [],
   "name": "海克斯科技火箭腰带",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2650,
   "types": [
    "Health",
@@ -2167,7 +2167,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3153.png",
   "into": [],
   "name": "破败王者之刃",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3200,
   "types": [
    "Damage",
@@ -2184,7 +2184,7 @@
    "3156"
   ],
   "name": "海克斯饮魔刀",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1300,
   "types": [
    "Damage",
@@ -2196,7 +2196,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3156.png",
   "into": [],
   "name": "玛莫提乌斯之噬",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3100,
   "types": [
    "SpellBlock",
@@ -2211,7 +2211,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3157.png",
   "into": [],
   "name": "中娅沙漏",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3250,
   "types": [
    "Armor",
@@ -2226,7 +2226,7 @@
    "3171"
   ],
   "name": "明朗之靴",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 900,
   "types": [
    "Boots",
@@ -2238,7 +2238,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3161.png",
   "into": [],
   "name": "朔极之矛",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3100,
   "types": [
    "Health",
@@ -2251,7 +2251,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3165.png",
   "into": [],
   "name": "莫雷洛秘典",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2850,
   "types": [
    "Health",
@@ -2265,7 +2265,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3177.png",
   "into": [],
   "name": "守护者之刃",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 950,
   "types": [
    "Health",
@@ -2279,7 +2279,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3179.png",
   "into": [],
   "name": "黯影阔剑",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2800,
   "types": [
    "Damage",
@@ -2294,7 +2294,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3181.png",
   "into": [],
   "name": "破舰者",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Health",
@@ -2307,7 +2307,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3184.png",
   "into": [],
   "name": "守护者战锤",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 950,
   "types": [
    "Health",
@@ -2321,7 +2321,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3190.png",
   "into": [],
   "name": "钢铁烈阳之匣",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2200,
   "types": [
    "Health",
@@ -2342,7 +2342,7 @@
    "6664"
   ],
   "name": "幽魂斗篷",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1250,
   "types": [
    "Health",
@@ -2355,7 +2355,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3222.png",
   "into": [],
   "name": "米凯尔的祝福",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2300,
   "types": [
    "Health",
@@ -2371,7 +2371,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3302.png",
   "into": [],
   "name": "界弓",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Damage",
@@ -2387,7 +2387,7 @@
   "icon_source": "prior published RiotDataDragon16.21.1 icon; item identity unchanged",
   "into": [],
   "name": "你也有份",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 0,
   "types": [
    "Consumable",
@@ -2399,7 +2399,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3504.png",
   "into": [],
   "name": "炽热香炉",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2200,
   "types": [
    "AttackSpeed",
@@ -2413,7 +2413,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3508.png",
   "into": [],
   "name": "夺萃之镰",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3050,
   "types": [
    "Damage",
@@ -2429,7 +2429,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3599.png",
   "into": [],
   "name": "卡莉丝塔的黑色长矛",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 0,
   "types": [
    "Consumable"
@@ -2440,7 +2440,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3600.png",
   "into": [],
   "name": "卡莉丝塔的黑色长矛",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 0,
   "types": [
    "Consumable"
@@ -2451,7 +2451,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3742.png",
   "into": [],
   "name": "亡者的板甲",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2900,
   "types": [
    "Health",
@@ -2465,7 +2465,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3748.png",
   "into": [],
   "name": "巨型九头蛇",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3300,
   "types": [
    "Health",
@@ -2482,7 +2482,7 @@
    "3084"
   ],
   "name": "晶体护腕",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 800,
   "types": [
    "Health",
@@ -2503,7 +2503,7 @@
    "6656"
   ],
   "name": "遗失的章节",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1200,
   "types": [
    "SpellDamage",
@@ -2522,7 +2522,7 @@
    "6657"
   ],
   "name": "万世催化石",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1300,
   "types": [
    "Health",
@@ -2536,7 +2536,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/3814.png",
   "into": [],
   "name": "夜之锋刃",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Health",
@@ -2553,7 +2553,7 @@
    "3165"
   ],
   "name": "湮灭宝珠",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 800,
   "types": [
    "SpellDamage"
@@ -2566,7 +2566,7 @@
    "4004"
   ],
   "name": "救生索",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1600,
   "types": [
    "Damage",
@@ -2579,7 +2579,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/4004.png",
   "into": [],
   "name": "幽魂弯刀",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2800,
   "types": [
    "Damage",
@@ -2592,7 +2592,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/4005.png",
   "into": [],
   "name": "帝国指令",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2400,
   "types": [
    "SpellDamage",
@@ -2606,7 +2606,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/4401.png",
   "into": [],
   "name": "自然之力",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2800,
   "types": [
    "Health",
@@ -2619,7 +2619,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/4628.png",
   "into": [],
   "name": "视界专注",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2700,
   "types": [
    "SpellDamage",
@@ -2631,7 +2631,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/4629.png",
   "into": [],
   "name": "星界驱驰",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Health",
@@ -2648,7 +2648,7 @@
    "3135"
   ],
   "name": "枯萎珠宝",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1100,
   "types": [
    "MagicPenetration",
@@ -2662,7 +2662,7 @@
    "3102"
   ],
   "name": "翠绿屏障",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1600,
   "types": [
    "SpellBlock",
@@ -2674,7 +2674,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/4633.png",
   "into": [],
   "name": "裂隙制造者",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3100,
   "types": [
    "Health",
@@ -2697,7 +2697,7 @@
    "6617"
   ],
   "name": "班德尔玻璃镜",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 900,
   "types": [
    "SpellDamage",
@@ -2711,7 +2711,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/4645.png",
   "into": [],
   "name": "影焰",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3200,
   "types": [
    "SpellDamage",
@@ -2723,7 +2723,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/4646.png",
   "into": [],
   "name": "风暴狂涌",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2800,
   "types": [
    "SpellDamage",
@@ -2737,7 +2737,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6333.png",
   "into": [],
   "name": "死亡之舞",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3300,
   "types": [
    "Armor",
@@ -2750,7 +2750,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6609.png",
   "into": [],
   "name": "炼金朋克链锯剑",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Health",
@@ -2764,7 +2764,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6610.png",
   "into": [],
   "name": "焚天",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3100,
   "types": [
    "Health",
@@ -2778,7 +2778,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6616.png",
   "into": [],
   "name": "流水法杖",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2250,
   "types": [
    "SpellDamage",
@@ -2792,7 +2792,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6617.png",
   "into": [],
   "name": "月石再生器",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2200,
   "types": [
    "Health",
@@ -2807,7 +2807,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6620.png",
   "into": [],
   "name": "海力亚的回响",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2200,
   "types": [
    "Health",
@@ -2822,7 +2822,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6621.png",
   "into": [],
   "name": "黎明核心",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2500,
   "types": [
    "SpellDamage",
@@ -2834,7 +2834,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6631.png",
   "into": [],
   "name": "挺进破坏者",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3300,
   "types": [
    "Health",
@@ -2848,7 +2848,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6653.png",
   "into": [],
   "name": "兰德里的折磨",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Health",
@@ -2860,7 +2860,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6655.png",
   "into": [],
   "name": "卢登的回声",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2750,
   "types": [
    "SpellDamage",
@@ -2874,7 +2874,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6657.png",
   "into": [],
   "name": "时光之杖",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2600,
   "types": [
    "Health",
@@ -2892,7 +2892,7 @@
    "6664"
   ],
   "name": "斑比的熔渣",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 900,
   "types": [
    "Health",
@@ -2904,7 +2904,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6662.png",
   "into": [],
   "name": "冰脉护手",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2900,
   "types": [
    "Health",
@@ -2920,7 +2920,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6664.png",
   "into": [],
   "name": "璀璨回响",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2800,
   "types": [
    "Health",
@@ -2936,7 +2936,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6665.png",
   "into": [],
   "name": "千变者贾修",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3200,
   "types": [
    "Health",
@@ -2954,7 +2954,7 @@
    "3036"
   ],
   "name": "正午箭袋",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 1300,
   "types": [
    "Damage",
@@ -2966,7 +2966,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6672.png",
   "into": [],
   "name": "海妖杀手",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Damage",
@@ -2980,7 +2980,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6673.png",
   "into": [],
   "name": "不朽盾弓",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Damage",
@@ -2992,7 +2992,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6675.png",
   "into": [],
   "name": "纳沃利烁刃",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2650,
   "types": [
    "CriticalStrike",
@@ -3005,7 +3005,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6676.png",
   "into": [],
   "name": "收集者",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Damage",
@@ -3023,7 +3023,7 @@
    "6700"
   ],
   "name": "剑翎",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 775,
   "types": [
    "Damage",
@@ -3035,7 +3035,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6692.png",
   "into": [],
   "name": "星蚀",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2900,
   "types": [
    "Damage",
@@ -3048,7 +3048,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6694.png",
   "into": [],
   "name": "赛瑞尔达的怨恨",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Damage",
@@ -3062,7 +3062,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6695.png",
   "into": [],
   "name": "巨蛇之牙",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2500,
   "types": [
    "Damage",
@@ -3074,7 +3074,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6696.png",
   "into": [],
   "name": "公理圆弧",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2750,
   "types": [
    "Damage",
@@ -3087,7 +3087,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6698.png",
   "into": [],
   "name": "亵渎九头蛇",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2850,
   "types": [
    "Damage",
@@ -3102,7 +3102,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/6699.png",
   "into": [],
   "name": "电震涡流剑",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 3000,
   "types": [
    "Damage",
@@ -3117,7 +3117,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/8010.png",
   "into": [],
   "name": "放血者的诅咒",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2900,
   "types": [
    "Health",
@@ -3131,7 +3131,7 @@
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/8020.png",
   "into": [],
   "name": "深渊面具",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2650,
   "types": [
    "Health",
@@ -3142,11 +3142,11 @@
   ]
  },
  "994403": {
-  "category": "complete_equipment",
+  "category": "other",
   "icon": "https://game.gtimg.cn/images/lol/act/img/item/994403.png",
   "into": [],
   "name": "金铲铲",
-  "source": "Frozen16.22 items-zh_cn (CommunityDragon game data; Tencent names)",
+  "source": "16.24 CommunityDragon",
   "total": 2500,
   "types": [
    "Health",

@@ -147,7 +147,7 @@ def test_new_snapshot_can_remove_optional_equipment_without_bundled_fallback(tmp
 
 
 def test_default_data_sources_are_owned_endpoints_only(monkeypatch, tmp_path):
-    monkeypatch.setattr(public.cloud, "mirrors", lambda kind: ["http://data.example/mirror"])
+    monkeypatch.setattr(public.cloud, "mirrors", lambda kind, cfg=None: ["http://data.example/mirror"])
     monkeypatch.setattr(public.cloud, "sites", lambda: ["http://data.example/site"])
     s = PublicStore(tmp_path / "data", check_updates=False)
     assert all("github.com" not in url and "jsdelivr.net" not in url for url in s.base_urls)

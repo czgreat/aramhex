@@ -543,3 +543,22 @@ def test_new_revision_removes_old_revision_folder(setup, tmp_path):
     folders = [d.name for d in (tmp_path / "official" / "revisions").iterdir()]
     assert len(folders) == 1 and folders[0].startswith("2-")
     assert create().snapshot.revision == 2  # 重启后照样读到第 2 版
+
+
+def test_published_bundle_suppresses_duplicate_download(tmp_path, monkeypatch):
+    from lolhex.data.official import BUNDLED_REVISION
+    client = ManagedOfficial(tmp_path, minutes=lambda: 60, sources=lambda: ["https://own.example/official"])
+    assert client.snapshot.revision == BUNDLED_REVISION > 0
+    data = client.snapshot.static
+    manifest = package({"static": data}, BUNDLED_REVISION)[0]
+    calls = []
+
+    def read(url, *args, **kwargs):
+        calls.append(url)
+        return json.dumps(manifest).encode()
+
+    monkeypatch.setattr(client, "_get", read)
+    assert not client.sync(force=True)
+    assert calls == ["https://own.example/official/latest.json"]
+    assert client.last_error is None
+    assert client._newer(dict(manifest, revision=BUNDLED_REVISION + 1))

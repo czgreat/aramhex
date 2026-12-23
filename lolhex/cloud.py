@@ -69,9 +69,12 @@
                   prefer_min_kbps  「不算太慢」的绝对速度：指定线路达到这么多 KB/s 也算不慢（默认 0 = 不看，0–100000）。
                                   两条满足一条就先用指定线路；测出 0（连不上）不会因为指定排第一，只留在末尾兜底
 
-    site        换官网地址（1.1.3）{urls: ["https://新域名"]}：检查更新、下载更新、软件里的官网链接先用这里的地址，
-                官方模块内置的永远排在最后兜底。只收 https://域名[:端口]，最多 3 个。
-                1.3.0 起配置、统计数据、官方资料、查分、日志只连官方模块内置的地址；写内置的地址可以调先后。
+    site        换官网地址（1.1.3）{urls: ["https://新域名"]}：只收 https://域名[:端口]，最多 3 个。
+                1.3.3 新模块仅用它调整网站、帮助和下载页入口。老模块沿用原有约定。
+    assistant_routes（1.3.3）routes 按用途列出有序的内置站点代号。version=1 有效期最长 30 天。
+                version=2 长期生效，no_fallback 中的用途仅使用指定单站。用 version=2、reset=true 显式撤回。
+                仅限 config、data、official、update、rank、logs。未指定的用途和无效配置走默认线路。
+                config 始终保留内置恢复站点。额外的公开镜像仍由 mirrors 管理。
 
 连不上就用上次存下的（app_home/cloud.json），再没有就用内置默认值。
 """
@@ -83,6 +86,7 @@ import logging
 import math
 import re
 import threading
+import time
 import unicodedata
 
 import requests
@@ -99,7 +103,7 @@ DEFAULT = {
     # as_of：查分库最新数据的日期（1.1.1）；比本机上次查到的新，就自动重查一次
     "rank": {"enabled": True, "message": "", "as_of": ""},
     "event": {"mode": "", "label": "", "start": "", "end": ""},
-    "mirrors": {"update": [], "data": [], "official": []},
+    "mirrors": {"update": [], "update_pack": [], "data": [], "official": []},
     "features": {},
     "augments": {"aliases": {}, "rarity_fix": {}},
     "update": {"check_minutes": 180, "data_minutes": 360, "official_minutes": 0, "rollout_version": "", "rollout_percent": 100,
@@ -114,14 +118,17 @@ DEFAULT = {
     # verbose：临时记详细日志的电脑 ["<匿名编号>:<单号>"]（1.1.2，每个单号最多 24 小时，不截图，见 logupload.py）
     "logs": {"request": [], "max_kb": 512, "verbose": []},
     "site": {"urls": []},
+    "assistant_routes": {},
 }
+_ROUTE_KINDS = frozenset(("config", "data", "official", "update", "rank", "logs"))
 RESOURCE_TIMEOUT = 30  # 官方模块一次调用的总时间：领凭证、换线路都算在内，机械盘上第一次还要核对程序文件
 _SITE_RE = re.compile(r"https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:[0-9]{1,5})?")
-_lock = threading.Lock()
+_lock = threading.RLock()
 _cache: dict | None = None
 # 写缓存文件单独一把锁：界面线程常调 get()，不能等写盘（fsync、杀毒软件扫描都可能慢）。
 # _saved 记最新一次 refresh 的编号，同时有两次 refresh 时旧的不会盖掉新的。
 _write_lock = threading.Lock()
+_issued = 0
 _saved = 0
 _install_id: str | None = None  # 匿名使用统计的编号；关掉时为 None，不带
 _INSTALL_ID_HEADER = "X-AramHex-Id"
@@ -140,7 +147,7 @@ def headers(**extra) -> dict:
 def update_headers(url: str, **extra) -> dict:
     """检查、下载更新用：发往官网的再带匿名编号（关了使用统计就不带），GitHub 等别人的服务器只带版本号。"""
     h = headers(**extra)
-    if _install_id and url.startswith("https://") and own(url):
+    if _install_id and url.startswith("https://") and _owns(url, official.sites()):
         h[_INSTALL_ID_HEADER] = _install_id  # 只用来数「同一台电脑是不是一直在用」
     return h
 
@@ -160,25 +167,38 @@ def update_session() -> requests.Session:
 def get_update(url: str, *, headers: dict | None = None, session: requests.Session | None = None,
                **kwargs) -> requests.Response:
     """发更新请求，跨源跳转时移除匿名编号。给了 session（update_session()）就用它的连接池。"""
+    cfg = get()
+    isolated = single_site("update", cfg)
+    if isolated:
+        # 旧清单中的安装包地址、已排队的探速和 HTTP 跳转也不能把下载带回旧站。
+        if not _owns(url, assistant_sites("update", cfg)):
+            raise requests.ConnectionError("此更新地址已停用")
+        kwargs["allow_redirects"] = False
     request_headers = update_headers(url, **(headers or {}))
     if session is not None:
-        return session.get(url, headers=request_headers, **kwargs)
-    if _INSTALL_ID_HEADER in request_headers:
+        response = session.get(url, headers=request_headers, **kwargs)
+    elif _INSTALL_ID_HEADER in request_headers:
         with _UpdateSession() as session:
-            return session.get(url, headers=request_headers, **kwargs)
-    return requests.get(url, headers=request_headers, **kwargs)
+            response = session.get(url, headers=request_headers, **kwargs)
+    else:
+        response = requests.get(url, headers=request_headers, **kwargs)
+    if isolated and 300 <= response.status_code < 400:
+        response.close()
+        raise requests.ConnectionError("指定更新站点返回跳转")
+    return response
 
 
-def fetch(url: str, timeout: float = 15) -> requests.Response:
+def fetch(url: str, timeout: float = 15, *, sites_snapshot: tuple[str, ...] | None = None) -> requests.Response:
     """取一个小文件：official:// 的经官方模块（timeout 放宽成整次调用的总时间），其余直接请求。"""
     if official.is_resource(url):
         kind, name = official.split(url)
-        return official.resource(kind, name, sites(), timeout=max(timeout, RESOURCE_TIMEOUT))
+        order = assistant_sites(kind) if sites_snapshot is None else list(sites_snapshot)
+        return official.resource(kind, name, order, timeout=max(timeout, RESOURCE_TIMEOUT))
     return requests.get(url, headers=headers(), timeout=timeout)
 
 
 def _path():
-    return app_home() / "cloud.json"
+    return app_home(create=False) / "cloud.json"
 
 
 def _num(v, default: float) -> float:
@@ -265,6 +285,50 @@ def _owns(url: str, sites: list[str]) -> bool:
     return any(url.startswith(s + "/") for s in sites)
 
 
+def _assistant_routes(block, catalog: dict[str, str] | None) -> dict:
+    """整块校验，避免半份策略生效。站点表来自模块，云控不能添加地址。"""
+    if not catalog or not isinstance(block, dict) or type(block.get("version")) is not int:
+        return {}
+    version = block["version"]
+    routes = block.get("routes")
+    if not isinstance(routes, dict) or not routes or not routes.keys() <= _ROUTE_KINDS:
+        return {}
+    if version == 1 and block.keys() == {"version", "expires_at", "routes"}:
+        expiry = block["expires_at"]
+        now = time.time()
+        if type(expiry) is not int or not now < expiry <= now + 30 * 86400:
+            return {}
+        options = {"expires_at": expiry}
+    elif version == 2 and block.keys() == {"version", "routes", "no_fallback"}:
+        restricted = block["no_fallback"]
+        if (not isinstance(restricted, list) or not routes.keys() - {"config"}
+                or any(not isinstance(k, str) or k == "config" or k not in routes for k in restricted)
+                or len(restricted) != len(set(restricted))):
+            return {}
+        options = {"no_fallback": list(restricted)}
+    else:
+        return {}
+    for order in routes.values():
+        if (not isinstance(order, list) or not 1 <= len(order) <= len(catalog)
+                or any(not isinstance(code, str) or code not in catalog for code in order)
+                or len(set(order)) != len(order)):
+            return {}
+    if version == 2 and any(len(routes[k]) != 1 for k in options["no_fallback"]):
+        return {}
+    return {"version": version, **options, "routes": {k: list(v) for k, v in routes.items()}}
+
+
+def single_site(kind: str, cfg: dict | None = None) -> bool:
+    """长期策略中指定的单站业务不自动改走站外镜像。配置入口始终可恢复。"""
+    block = (get() if cfg is None else cfg).get("assistant_routes") or {}
+    return block.get("version") == 2 and kind in block["no_fallback"]
+
+
+def _reset_routes(block) -> bool:
+    return (isinstance(block, dict) and block.keys() == {"version", "reset"}
+            and type(block["version"]) is int and block["version"] == 2 and block["reset"] is True)
+
+
 def _merge(raw: dict) -> dict:
     out = json.loads(json.dumps(DEFAULT))
     if not isinstance(raw, dict):
@@ -273,7 +337,9 @@ def _merge(raw: dict) -> dict:
     for k, v in raw.items():
         if k == "site":
             continue
-        if k == "augments":
+        if k == "assistant_routes":
+            out[k] = _assistant_routes(v, official.site_catalog())
+        elif k == "augments":
             out[k] = _augment_rules(v)
         elif k == "community" and isinstance(v, list):
             items = []
@@ -298,9 +364,14 @@ def _merge(raw: dict) -> dict:
             if isinstance(kb, (int, float)) and not isinstance(kb, bool) and math.isfinite(kb):
                 out[k]["max_kb"] = int(max(64, min(4096, kb)))
         elif k == "mirrors" and isinstance(v, dict):
-            for kk in ("update", "data", "official"):
+            for kk in ("update", "update_pack", "data", "official"):
                 urls = v.get(kk)
                 if isinstance(urls, list):
+                    if kk == "update_pack":
+                        # 只接受 HTTPS 目录，禁止凭据、查询串、片段或占位符进入主机名。
+                        urls = [u for u in urls if isinstance(u, str)
+                                and _SITE_RE.fullmatch("/".join(u.split("/")[:3]))
+                                and re.fullmatch(r"https://[^/]+/(?:[a-zA-Z0-9_-]+/)*\{version\}/?", u)]
                     out[k][kk] = [u for u in urls if isinstance(u, str) and u.startswith("https://")][:5]
         elif k in out and isinstance(out[k], dict) and isinstance(v, dict):
             for kk, vv in v.items():
@@ -342,6 +413,21 @@ def sites() -> list[str]:
     return _with_builtin((get().get("site") or {}).get("urls", []))
 
 
+def assistant_sites(kind: str, cfg: dict | None = None) -> list[str]:
+    """每轮取独立列表。过期时即使没有重新拉云控也能恢复默认线路。"""
+    if kind not in _ROUTE_KINDS:
+        raise ValueError("未知助手用途")
+    catalog = official.site_catalog()
+    if catalog is None:  # 旧模块只认识原先的地址列表；源码版为空。
+        return sites() if cfg is None else _with_builtin((cfg.get("site") or {}).get("urls", []))
+    defaults = official.sites()
+    block = _assistant_routes((get() if cfg is None else cfg).get("assistant_routes"), catalog)
+    order = [catalog[code] for code in block.get("routes", {}).get(kind, ())]
+    if kind == "config":
+        order = list(dict.fromkeys(order + defaults))
+    return order or defaults
+
+
 def site() -> str:
     """现在用的官网地址（软件里的官网、下载链接）；没有官方模块时用 GitHub 主页。"""
     return next(iter(sites()), HOMEPAGE)
@@ -352,13 +438,16 @@ def help_page() -> str:
 
 
 def own(url: str) -> bool:
-    """是不是发往我们自己官网的请求（检查、下载更新时带匿名编号）。"""
+    """是不是官网链接。安装编号另按模块内置地址判断。"""
     return _owns(url, sites())
 
 
-def mirrors(kind: str) -> list[str]:
+def mirrors(kind: str, cfg: dict | None = None) -> list[str]:
     """云控里的额外线路（update 里的 {version} 由调用方替换）。"""
-    return list((get().get("mirrors") or {}).get(kind) or [])
+    cfg = get() if cfg is None else cfg
+    if single_site("update" if kind == "update_pack" else kind, cfg):
+        return []
+    return list((cfg.get("mirrors") or {}).get(kind) or [])
 
 
 def community() -> list[dict]:
@@ -461,33 +550,86 @@ def feature(name: str, default: bool = True) -> bool:
     return default if v is None else bool(v)
 
 
-def refresh(timeout: float = 6, url: str | None = None) -> dict:
-    """联网取最新配置并存下来；失败就返回上次的。没指定地址时由官方模块按 sites() 的顺序取。"""
+def _recover_config(before: dict, status: int | None, mine: int, generation: int) -> None:
+    """只恢复配置入口，下次正常拉取再试。限流不换线，暂时断网不改磁盘。"""
     global _cache, _saved
+    block = before.get("assistant_routes") or {}
+    routes = block.get("routes") or {}
+    if status == 429 or "config" not in routes:
+        return
+    others = {k: v for k, v in routes.items() if k != "config"}
+    restored = {**block, "routes": others} if others else {}
+    fallback = {**before, "assistant_routes": restored}
+    with _lock:
+        # 同一代请求先遇到短暂断网时，内存已回退。随后收到的明确拒绝仍须落盘。
+        # 一旦有成功刷新或已持久化的撤回，就不能覆盖它，即使新内容恰好一样。
+        if generation != _saved or mine < _saved:
+            return
+        if _cache is not before and (status not in (401, 403) or _cache != fallback):
+            return
+        _cache = fallback
+        if status in (401, 403):
+            _saved = mine
+    if status not in (401, 403):
+        return
+    # 短时运行的用户下次启动也要能恢复。仅改同一份缓存，保留其它版本认识的字段。
+    with _write_lock:
+        if _cache is not fallback:
+            return
+        try:
+            path = _path()
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and raw.get("assistant_routes") == block:
+                raw["assistant_routes"] = restored
+                atomic_write_text(path, json.dumps(raw, ensure_ascii=False))
+        except (OSError, ValueError, RecursionError):
+            pass
+
+
+def refresh(timeout: float = 6, url: str | None = None) -> dict:
+    """联网取最新配置并存下来；失败就返回上次的。默认请求保留内置恢复站点。"""
+    global _cache, _issued, _saved
+    with _lock:
+        _issued += 1
+        mine, generation = _issued, _saved
+        before = get()
     raw = None
     for u in [url] if url else official.sources("config"):
+        r = None
         try:
             r = fetch(u, timeout)
             r.raise_for_status()
+            if r.status_code != 200:
+                raise ValueError("状态码不对")
             raw = r.json()
             if not isinstance(raw, dict):
                 raise ValueError("格式不对")
             break
-        except (requests.RequestException, ValueError) as e:
-            log.info("取云控配置失败：%s %s", u, e)
+        except (requests.RequestException, ValueError, RecursionError) as e:
+            log.info("取云控配置失败：%s", type(e).__name__)
             raw = None
+            if not url:
+                _recover_config(before, r.status_code if r is not None else None, mine, generation)
     if raw is None:
         return get()
     cfg = _merge(raw)
-    text = json.dumps(raw, ensure_ascii=False)
-    with _lock:
-        _cache = cfg
-        _saved += 1
-        mine = _saved
+    # 先取得写入次序，再公布新配置。读者一旦能看见它，后来的 401/403 就只能
+    # 在这一代写完后撤回配置入口，不会跳过尚未落盘的新业务线路。界面读配置无需等待磁盘。
     with _write_lock:
-        if mine == _saved:  # 等锁期间有更新的 refresh：由它来写
-            try:
-                atomic_write_text(_path(), text)
-            except OSError:
-                pass
+        with _lock:
+            if mine < _saved:  # 先发出的请求较慢时，不能恢复后一次已经撤回的线路。
+                return _cache
+            active = (_cache or {}).get("assistant_routes") or {}
+            # 恢复站的旧配置、临时策略、缺少字段及拼写错误不能意外解除长期分流。
+            if (active.get("version") == 2 and cfg["assistant_routes"].get("version") != 2
+                    and not _reset_routes(raw.get("assistant_routes"))):
+                cfg["assistant_routes"] = active
+            if "assistant_routes" in raw or cfg["assistant_routes"]:
+                raw = {**raw, "assistant_routes": cfg["assistant_routes"]}
+            _cache = cfg
+            _saved = mine
+        try:
+            atomic_write_text(_path(), json.dumps(raw, ensure_ascii=False))
+        except OSError:
+            pass
     return cfg
